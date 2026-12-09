@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo, Mascot, Loading } from "@/components/Logo";
 import { useCallback, useEffect, useState } from "react";
 import styles from "@/app/public.module.css";
 import driveStyles from "@/app/drive/drive.module.css";
@@ -81,7 +82,7 @@ export function PublicFileView({ token }: { token: string }) {
       <div className={styles.shell}>
         <Brand />
         <div className={styles.card}>
-          <div className={styles.stateCard}>Carregando...</div>
+          <Loading label="Carregando compartilhamento"/>
         </div>
       </div>
     );
@@ -93,7 +94,7 @@ export function PublicFileView({ token }: { token: string }) {
         <Brand />
         <div className={styles.card}>
           <div className={styles.stateCard}>
-            <p>{metaError ?? "Link indisponível."}</p>
+            <Mascot glyph="alert"/><p>{metaError ?? "Link indisponível."}</p>
           </div>
         </div>
       </div>
@@ -123,7 +124,7 @@ export function PublicFileView({ token }: { token: string }) {
               {unlockError && <div className={styles.gateError}>{unlockError}</div>}
               <button
                 type="submit"
-                className={`${driveStyles.btn} ${driveStyles.btnPrimary}`}
+                className="btn btn-primary"
                 disabled={unlocking}
                 style={{ width: "100%" }}
               >
@@ -148,7 +149,7 @@ export function PublicFileView({ token }: { token: string }) {
           {file && <p className={styles.singleFileMeta}>{formatBytes(file.size)}</p>}
           {permissions.allowDownload && file && (
             <a
-              className={`${driveStyles.btn} ${driveStyles.btnPrimary}`}
+              className="btn btn-primary"
               href={publicShareApi.downloadUrl(token)}
               style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
             >
@@ -164,7 +165,7 @@ export function PublicFileView({ token }: { token: string }) {
 function Brand() {
   return (
     <div className={styles.brand}>
-      RWZ <span>Drive</span>
+      <Logo size={48} title="rwz drive" /> <span className="wordmark">rwz drive</span>
     </div>
   );
 }

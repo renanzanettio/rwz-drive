@@ -1,5 +1,6 @@
 "use client";
 
+import { Sheet } from "./Sheet";
 import { useState, type FormEvent } from "react";
 import styles from "@/app/drive/drive.module.css";
 
@@ -26,9 +27,7 @@ export function PromptModal({
   }
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <h2 className={styles.modalTitle}>{title}</h2>
+    <Sheet title={title} onClose={onCancel}>
         <form onSubmit={handleSubmit}>
           <input
             className={styles.modalInput}
@@ -38,16 +37,15 @@ export function PromptModal({
             onFocus={(e) => e.currentTarget.select()}
           />
           <div className={styles.modalActions}>
-            <button type="button" className={styles.btn} onClick={onCancel}>
+            <button type="button" className="btn" onClick={onCancel}>
               Cancelar
             </button>
-            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>
+            <button type="submit" className="btn btn-primary">
               {confirmLabel}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -67,23 +65,20 @@ export function ConfirmModal({
   onCancel: () => void;
 }) {
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <h2 className={styles.modalTitle}>{title}</h2>
+    <Sheet title={title} onClose={onCancel}>
         {description && <p style={{ color: "var(--text-dim)", fontSize: 13.5, marginBottom: 18 }}>{description}</p>}
         <div className={styles.modalActions}>
-          <button type="button" className={styles.btn} onClick={onCancel}>
+          <button type="button" className="btn" onClick={onCancel}>
             Cancelar
           </button>
           <button
             type="button"
-            className={`${styles.btn} ${danger ? styles.btnDanger : styles.btnPrimary}`}
+            className={`btn ${danger ? "btn-danger" : "btn-primary"}`}
             onClick={onConfirm}
           >
             {confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

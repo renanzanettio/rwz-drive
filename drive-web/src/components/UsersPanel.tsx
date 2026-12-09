@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "./Logo";
 import { useEffect, useState } from "react";
 import styles from "@/app/drive/drive.module.css";
 import { adminApi, ApiError, type UserSummary, type InviteItem } from "@/lib/api-client";
@@ -137,17 +138,17 @@ export function UsersPanel({
       </p>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
-        <button className={`${styles.btn} ${tab === "users" ? styles.btnPrimary : ""}`} onClick={() => setTab("users")}>
+        <button className={`btn ${tab === "users" ? "btn-primary" : ""}`} onClick={() => setTab("users")}>
           <UsersIcon size={14} /> Usuários
         </button>
-        <button className={`${styles.btn} ${tab === "invites" ? styles.btnPrimary : ""}`} onClick={() => setTab("invites")}>
+        <button className={`btn ${tab === "invites" ? "btn-primary" : ""}`} onClick={() => setTab("invites")}>
           <MailIcon size={14} /> Convites
         </button>
       </div>
 
       {tab === "users" && (
         <>
-          {usersLoading && <p style={{ color: "var(--text-dim)" }}>Carregando...</p>}
+          {usersLoading && <Loading label="Carregando"/>}
 
           {!usersLoading && (
             <div className={styles.sharesList}>
@@ -187,10 +188,10 @@ export function UsersPanel({
                             onChange={(e) => setQuotaInput(e.target.value)}
                           />
                           <span style={{ fontSize: 12, color: "var(--text-faint)" }}>MB</span>
-                          <button className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => saveQuota(u.id)}>
+                          <button className="btn btn-primary" onClick={() => saveQuota(u.id)}>
                             Salvar
                           </button>
-                          <button className={styles.btn} onClick={() => setEditingQuotaFor(null)}>
+                          <button className="btn" onClick={() => setEditingQuotaFor(null)}>
                             Cancelar
                           </button>
                         </div>
@@ -200,7 +201,7 @@ export function UsersPanel({
                     {u.role !== "admin" && (
                       <div className={styles.shareRowActions}>
                         <button
-                          className={styles.btn}
+                          className="btn"
                           onClick={() => {
                             setEditingQuotaFor(u.id);
                             setQuotaInput(u.storage_quota_bytes !== null ? String(Math.round(u.storage_quota_bytes / (1024 * 1024))) : "");
@@ -208,7 +209,7 @@ export function UsersPanel({
                         >
                           Cota
                         </button>
-                        <button className={styles.btn} onClick={() => onViewAsUser(u.id, u.username)}>
+                        <button className="btn" onClick={() => onViewAsUser(u.id, u.username)}>
                           <FolderIcon size={14} /> Ver arquivos
                         </button>
                         <button className={styles.iconBtn} title="Excluir conta" onClick={() => setDeletingUser(u)}>
@@ -241,14 +242,14 @@ export function UsersPanel({
                   value={newInviteQuota}
                   onChange={(e) => setNewInviteQuota(e.target.value)}
                 />
-                <button className={`${styles.btn} ${styles.btnPrimary}`} disabled={creatingInvite} onClick={createInvite}>
+                <button className="btn btn-primary" disabled={creatingInvite} onClick={createInvite}>
                   Criar convite
                 </button>
               </div>
             </div>
           </div>
 
-          {invitesLoading && <p style={{ color: "var(--text-dim)" }}>Carregando...</p>}
+          {invitesLoading && <Loading label="Carregando"/>}
 
           {!invitesLoading && invites.length === 0 && (
             <div className={styles.emptySharesState}>

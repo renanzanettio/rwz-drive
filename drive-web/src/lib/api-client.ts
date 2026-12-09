@@ -234,7 +234,9 @@ export interface VideoDetails {
   duration_seconds: number | null;
   subtitles: { id: string; label: string }[];
 }
+export interface OnlineShow {id:string;name:string;provider:string;episodes:number}
 export interface TVProgram {
+  external?:boolean;
   file_id: string;
   title: string;
   show: string;
@@ -253,6 +255,9 @@ export interface ChannelInput {
   expected_updated_at?: string;
 }
 export const tvApi = {
+  onlineShows:()=>request<OnlineShow[]>("/tv/online/shows"),
+  prepareShow:(body:{series_id:string;catalog_id:string;provider_id:string;name:string})=>request<{id:string;prepared:string[]}>("/tv/online/shows",{method:"POST",body:JSON.stringify(body)}),
+  addEpisode:(show:string,body:{video_id:string;item_id:string;duration_seconds:number;version_name?:string})=>request<{ok:boolean}>("/tv/online/shows/"+show+"/episodes",{method:"POST",body:JSON.stringify(body)}),
   list: () => request<{ channels: TVChannel[] }>("/tv"),
   get: (id: string) => request<TVChannel>(`/tv/${id}`),
   create: (body: ChannelInput) => request<TVChannel>("/tv", { method: "POST", body: JSON.stringify(body) }),

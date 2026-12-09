@@ -1,4 +1,5 @@
 "use client";
+import { MusicIcon } from "./icons";
 import { createContext,useContext,useEffect,useMemo,useRef,useState } from "react";
 import { filesApi } from "@/lib/api-client";
 import { musicApi,type MusicCatalog,type MusicTrack } from "@/lib/music-api";
@@ -91,6 +92,15 @@ export function MusicProvider({scope,children}:{scope:string;children:React.Reac
     return bindMediaSession(audio.current,{title:current.title,artist:current.artist,album:current.album,artwork:current.cover_file_id?filesApi.streamUrl(current.cover_file_id):undefined},{play:()=>actionRef.current.play(),pause:()=>actionRef.current.pause(),next:()=>actionRef.current.next(),previous:()=>actionRef.current.previous(),seek:n=>actionRef.current.seek(n),stop:()=>actionRef.current.stop()});
   },[current?.id,current?.title,current?.artist,current?.album,sessionActive]);
   const context=useMemo(()=>({catalog,loading,error,queue,current,playing,reload,play,enqueue,setCatalog}),[catalog,loading,error,queue,current,playing]);
+  const playerRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const player=playerRef.current;
+    if(!player)return;
+    const measure=()=>document.documentElement.style.setProperty("--music-height",player.offsetHeight+"px");
+    measure();
+    const observer=new ResizeObserver(measure);observer.observe(player);
+    return()=>{observer.disconnect();document.documentElement.style.removeProperty("--music-height");};
+  },[!!current]);
   return <Context.Provider value={context}>
     <audio ref={audio} preload="metadata" aria-label={current?"Música: "+current.title:"Player de música"}
       onPlay={()=>{setPlaying(true);setSessionActive(true);window.dispatchEvent(new CustomEvent("rwz-media-play",{detail:{source:"drive-music"}}));}}
@@ -100,14 +110,14 @@ export function MusicProvider({scope,children}:{scope:string;children:React.Reac
         if(track&&Number.isFinite(media.duration)&&media.duration>0&&media.duration<=86400)void musicApi.track(track.id,{duration_seconds:media.duration}).then(updated=>{if(active.current)setCatalog(old=>old?{...old,tracks:old.tracks.map(t=>t.id===updated.id?updated:t)}:old);}).catch(()=>{});}}
       onEnded={()=>next(true)} onError={()=>{if(currentRef.current)setError("Não foi possível tocar esta música. Confira a conexão e se o navegador suporta o formato.");}}/>
     <div className={current?styles.withPlayer:styles.scope}>{children}</div>
-    {current&&<div className={styles.player} role="region" aria-label="Player de música fixo"><div className={styles.playerTrack}>{current.cover_file_id?<img src={filesApi.streamUrl(current.cover_file_id)} alt=""/>:<span className={styles.disc}>♫</span>}<div><strong>{current.title}</strong><small>{current.artist}</small></div></div>
+    {current&&<div ref={playerRef} className={styles.player} role="region" aria-label="Player de música fixo"><div className={styles.playerTrack}>{current.cover_file_id?<img src={filesApi.streamUrl(current.cover_file_id)} alt=""/>:<span className={styles.disc}><MusicIcon/></span>}<div><strong>{current.title}</strong><small>{current.artist}</small></div></div>
       <div className={styles.playback}><div className={styles.transport}><button type="button" aria-label="Música anterior" onClick={previous}>‹</button><button type="button" className={styles.play} onClick={()=>playing?pause():resume()}>{playing?"Pausar":"Reproduzir"}</button><button type="button" aria-label="Próxima música" onClick={()=>next()}>›</button>
         <button type="button" aria-pressed={shuffle} onClick={()=>{const enabled=!shuffle;setShuffle(enabled);updateQueue(enabled?[current,...mix(queue.filter(t=>t.id!==current.id))]:original.current);remember(true);}}>Aleatório</button>
         <label>Repetir<select aria-label="Repetir músicas" value={repeat} onChange={e=>setRepeat(e.target.value as typeof repeat)}><option value="off">Não</option><option value="all">Fila</option><option value="one">Uma</option></select></label></div>
         <div className={styles.timeline}><span>{formatDuration(position)}</span><input aria-label="Posição da música" type="range" min="0" max={Number.isFinite(duration)&&duration>0?duration:1} step="0.1" value={Math.min(position,duration||1)} disabled={!duration} onChange={e=>seek(Number(e.target.value))}/><span>{Number.isFinite(duration)?formatDuration(duration):"—"}</span></div></div>
       <div className={styles.playerActions}><label>Volume<input type="range" aria-label="Volume da música" min="0" max="1" step="0.05" value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label><button type="button" onClick={()=>setShowQueue(true)}>Fila ({queue.length})</button><CreateJamButton fileId={current.id} fileIds={queue.map(t=>t.id)} position={()=>audio.current?.currentTime??0}/><button type="button" aria-label="Fechar player de música" onClick={stop}>×</button></div>
       {error&&<p className={styles.playerError} role="status">{error}</p>}</div>}
-    {showQueue&&<div className={dialogs.overlay} onClick={()=>setShowQueue(false)}><section className={dialogs.dialog} role="dialog" aria-modal="true" aria-label="Fila de músicas" onClick={e=>e.stopPropagation()}><div className={dialogs.heading}><h2>Fila de músicas</h2><button type="button" className={dialogs.button} onClick={()=>setShowQueue(false)}>Fechar</button></div><ol className={styles.queue}>{queue.map((track,index)=><li key={track.id}><button type="button" onClick={()=>loadTrack(track)} aria-current={current?.id===track.id?"true":undefined}>{track.title}<small>{track.artist}</small></button><button type="button" aria-label={"Subir "+track.title} disabled={!index} onClick={()=>{const items=[...queue];[items[index-1],items[index]]=[items[index],items[index-1]];updateQueue(items);original.current=items;remember(true);}}>↑</button><button type="button" aria-label={"Remover da fila: "+track.title} onClick={()=>{const items=queue.filter(t=>t.id!==track.id);updateQueue(items);original.current=items;if(current?.id===track.id){if(items.length)loadTrack(items[Math.min(index,items.length-1)],playing);else stop();}remember(true);}}>×</button></li>)}</ol></section></div>}
+    {showQueue&&<div className={dialogs.overlay} onClick={()=>setShowQueue(false)}><section className={dialogs.dialog} role="dialog" aria-modal="true" aria-label="Fila de músicas" onClick={e=>e.stopPropagation()}><div className={dialogs.heading}><h2>Fila de músicas</h2><button type="button" className="btn" onClick={()=>setShowQueue(false)}>Fechar</button></div><ol className={styles.queue}>{queue.map((track,index)=><li key={track.id}><button type="button" onClick={()=>loadTrack(track)} aria-current={current?.id===track.id?"true":undefined}>{track.title}<small>{track.artist}</small></button><button type="button" aria-label={"Subir "+track.title} disabled={!index} onClick={()=>{const items=[...queue];[items[index-1],items[index]]=[items[index],items[index-1]];updateQueue(items);original.current=items;remember(true);}}>↑</button><button type="button" aria-label={"Remover da fila: "+track.title} onClick={()=>{const items=queue.filter(t=>t.id!==track.id);updateQueue(items);original.current=items;if(current?.id===track.id){if(items.length)loadTrack(items[Math.min(index,items.length-1)],playing);else stop();}remember(true);}}>×</button></li>)}</ol></section></div>}
   </Context.Provider>;
 }
-export function MusicFileButton({fileId}:{fileId:string}){const music=useMusic();return <button type="button" className={styles.primary} onClick={()=>{const track=music.catalog?.tracks.find(t=>t.id===fileId);if(track)music.play(music.catalog!.tracks,track.id);else void music.reload();}}>Reproduzir música</button>;}
+export function MusicFileButton({fileId}:{fileId:string}){const music=useMusic();return <button type="button" className="btn btn-primary" onClick={()=>{const track=music.catalog?.tracks.find(t=>t.id===fileId);if(track)music.play(music.catalog!.tracks,track.id);else void music.reload();}}>Reproduzir música</button>;}

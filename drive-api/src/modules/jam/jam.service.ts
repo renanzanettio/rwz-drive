@@ -5,6 +5,8 @@ import { HttpError } from "../../middlewares/errorHandler";
 import { getOwnedFileOrThrow } from "../files/files.service";
 import { getProgress } from "../files/watch-progress.service";
 import { getMediaCatalog } from "../media/media.service";
+import { itemFor,displayName } from "../cinema/cinema.service";
+import { getChannel } from "../tv/tv.service";
 import { videoDetails } from "../media/media-settings.service";
 import { getMusicCatalog, getPlaylist, isAudio, updateTrack } from "../music/music.service";
 
@@ -15,6 +17,8 @@ export interface Jam {
   paused: number; playback_rate: number; guests_control: number; auto_next: number;
   revision: number; created_at: number; expires_at: number; closed_at: number | null;
   media_kind:"audio"|"video";
+  cinema_id: string | null;
+  channel_id: string | null;
 }
 export interface Member { id: string; room_id: string; name: string; role: "host" | "guest"; last_seen_at: number; left_at: number | null }
 export const secretHash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -31,6 +35,7 @@ function row(token: string): Jam {
   const room = db.prepare("SELECT * FROM watch_jams WHERE token=?").get(token) as unknown as Jam | undefined;
   if (!room) throw new HttpError(404,"Jam não encontrada.");
   if (room.closed_at || room.expires_at <= Date.now()) throw new HttpError(410,"Esta Jam foi encerrada ou expirou.");
+  if(room.cinema_id)room.file_id=room.cinema_id;
   return room;
 }
 function validVideo(room: Jam) {
@@ -43,7 +48,17 @@ function anchor(room: Jam, position: number, paused: number, now = Date.now()) {
 }
 export function getRoom(token: string, now = Date.now()): Jam {
   let room = row(token);
-  validVideo(room);
+  if (room.channel_id) {
+    const channel = getChannel(room.owner_id, room.channel_id, now);
+    const program = channel.current;
+    if (!program) throw new HttpError(410, "Este canal está sem programação.");
+    return {
+      ...room, name: channel.name, file_id: program.file_id, cinema_id: program.external ? program.file_id : null,
+      playlist_json: JSON.stringify([{id:program.file_id,title:program.title,show:program.show,duration:program.duration_ms/1000}]),
+      position_seconds: 0, anchored_at: program.start_at, paused: 0, playback_rate: 1,
+    };
+  }
+  if(!room.cinema_id)validVideo(room);
   const last = db.prepare("SELECT MAX(last_seen_at) seen FROM watch_jam_members WHERE room_id=? AND role='host' AND left_at IS NULL")
     .get(room.id) as { seen: number | null };
   if (!room.paused && now-(last.seen ?? room.created_at) > hostTimeout) {
@@ -69,15 +84,36 @@ export function preview(token: string) {
   return { name:room.name, title:playlist(room).find((p) => p.id===room.file_id)!.title, expires_at:room.expires_at,media_kind:room.media_kind };
 }
 export function createJam(owner: string, hostUser: string, body: any) {
-  if (typeof body.file_id !== "string") throw new HttpError(400,"Escolha um vídeo.");
-  const file = getOwnedFileOrThrow(body.file_id,owner);
-  const audio=isAudio(file.mime_type);
-  if (!audio&&!file.mime_type.startsWith("video/")) throw new HttpError(400,"Escolha um vídeo ou uma música.");
   if (body.guests_control !== undefined && typeof body.guests_control !== "boolean") throw new HttpError(400,"Permissão inválida.");
   db.prepare("DELETE FROM watch_jams WHERE expires_at<? OR closed_at IS NOT NULL").run(Date.now()-86400000);
   const count = db.prepare("SELECT COUNT(*) n FROM watch_jams WHERE host_user_id=? AND closed_at IS NULL AND expires_at>?")
     .get(hostUser,Date.now()) as {n:number};
   if (count.n>=5) throw new HttpError(400,"Encerre uma das suas cinco Jams antes de criar outra.");
+  if (body.cinema_id !== undefined) {
+    if(typeof body.cinema_id!=="string")throw new HttpError(400,"Escolha a fonte do vídeo.");
+    const item=itemFor(owner,body.cinema_id), now=Date.now(), token=randomBytes(32).toString("hex");
+    const name=displayName(item);
+    const position=body.position_seconds??0;
+    if(typeof position!=="number"||!Number.isFinite(position)||position<0||position>86400)throw new HttpError(400,"Posição inválida.");
+    db.prepare(`INSERT INTO watch_jams(id,token,owner_id,host_user_id,name,playlist_json,cinema_id,anchored_at,created_at,expires_at,guests_control,position_seconds)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(uuid(),token,owner,hostUser,name,JSON.stringify([{id:item.id,title:name,show:"",duration:null}]),
+        item.id,now,now,now+12*3600000,Number(body.guests_control??false),position);
+    return {token};
+  }
+  if (body.channel_id !== undefined) {
+    if (typeof body.channel_id !== "string") throw new HttpError(400, "Escolha um canal.");
+    const channel = getChannel(owner, body.channel_id);
+    if (!channel.current) throw new HttpError(400, "Este canal está sem programação.");
+    const token = randomBytes(32).toString("hex");
+    db.prepare(`INSERT INTO watch_jams(id,token,owner_id,host_user_id,name,playlist_json,file_id,cinema_id,anchored_at,created_at,expires_at,channel_id)
+      VALUES(?,?,?,?,?,'[]',?,?,?,?,?,?)`).run(uuid(),token,owner,hostUser,channel.name,channel.current.external?null:channel.current.file_id,channel.current.external?channel.current.file_id:null,
+        channel.server_now,channel.server_now,channel.server_now+12*3600000,channel.id);
+    return {token};
+  }
+  if (typeof body.file_id !== "string") throw new HttpError(400,"Escolha um vídeo.");
+  const file = getOwnedFileOrThrow(body.file_id,owner);
+  const audio=isAudio(file.mime_type);
+  if (!audio&&!file.mime_type.startsWith("video/")) throw new HttpError(400,"Escolha um vídeo ou uma música.");
   const title = audio?undefined:getMediaCatalog(owner).titles.find((t) => t.seasons.some((s) => s.episodes.some((e) => e.id===file.id)));
   let items: Program[] = title ? title.seasons.flatMap((s) => s.episodes.map((e) => ({id:e.id,title:e.title,show:title.name,duration:e.duration_seconds})))
     : [{id:file.id,title:file.original_name.replace(/\.[^.]+$/,""),show:"",duration:videoDetails(owner,file.id).duration_seconds}];
@@ -135,13 +171,14 @@ export function jamSnapshot(room: Jam, member: Member) {
   const now=Date.now();
   const items=playlist(room);
   const current=items.find((p)=>p.id===room.file_id)!;
-  const details=videoDetails(room.owner_id,room.file_id);
+  const details=room.cinema_id?{subtitles:[]}:videoDetails(room.owner_id,room.file_id);
   return {
     name:room.name, revision:room.revision, server_now:now, expires_at:room.expires_at,media_kind:room.media_kind,
     file_id:room.file_id, title:current.title, show:current.show,
     position_seconds:roomPosition(room,now), paused:Boolean(room.paused), playback_rate:room.playback_rate,
     guests_control:Boolean(room.guests_control),auto_next:Boolean(room.auto_next),
-    can_control:member.role==="host" || Boolean(room.guests_control), is_host:member.role==="host", member_id:member.id,
+    external_video: Boolean(room.cinema_id), live_channel: Boolean(room.channel_id),
+    can_control:!room.channel_id && (member.role==="host" || Boolean(room.guests_control)), is_host:member.role==="host", member_id:member.id,
     artist:current.artist??"",album:current.album??"",
     playlist:items.map(({id,title,show,duration,artist,album})=>({id,title,show,duration,artist,album})),subtitles:room.media_kind==="audio"?[]:details.subtitles,
     participants:db.prepare("SELECT id,name,role FROM watch_jam_members WHERE room_id=? AND left_at IS NULL AND last_seen_at>? ORDER BY role DESC,last_seen_at")
@@ -155,6 +192,16 @@ export function command(token: string, secret: string, body: any) {
   const host=member.role==="host";
   if(!host && !room.guests_control)throw new HttpError(403,"O anfitrião está controlando a reprodução.");
   const now=Date.now(), action=body.action;
+  if (room.channel_id) {
+    if (!host || (action !== "kick" && action !== "close")) throw new HttpError(403,"A programação do canal segue ao vivo.");
+    if (action === "close") {
+      db.prepare("UPDATE watch_jams SET closed_at=?, revision=revision+1 WHERE id=?").run(now,room.id);
+      return {closed:true};
+    }
+    db.prepare("UPDATE watch_jam_members SET left_at=? WHERE room_id=? AND id=? AND role='guest'").run(now,room.id,typeof body.member_id==="string"?body.member_id:"");
+    db.prepare("UPDATE watch_jams SET revision=revision+1 WHERE id=?").run(room.id);
+    return jamSnapshot(getRoom(token),member);
+  }
   let position=roomPosition(room,now), paused=room.paused, rate=room.playback_rate, fileId=room.file_id;
   if (action==="play" || action==="pause" || action==="seek") {
     if(body.position_seconds!==undefined){
@@ -167,7 +214,7 @@ export function command(token: string, secret: string, body: any) {
     rate=body.playback_rate;
   } else if(action==="select") {
     if(typeof body.file_id!=="string" || !playlist(room).some((p)=>p.id===body.file_id))throw new HttpError(403,"Vídeo fora desta Jam.");
-    getOwnedFileOrThrow(body.file_id,room.owner_id);
+    if(!room.cinema_id)getOwnedFileOrThrow(body.file_id,room.owner_id);
     fileId=body.file_id;position=0;
   } else if(action==="settings") {
     if(!host)throw new HttpError(403,"Somente o anfitrião pode alterar a sala.");
@@ -184,10 +231,11 @@ export function command(token: string, secret: string, body: any) {
   const duration=playlist(room).find((p)=>p.id===fileId)?.duration;
   position=Math.min(position,duration??86400);
   db.prepare("UPDATE watch_jams SET file_id=?,position_seconds=?,paused=?,playback_rate=?,anchored_at=?,revision=revision+1 WHERE id=?")
-    .run(fileId,position,paused,rate,now,room.id);
+    .run(room.cinema_id?null:fileId,position,paused,rate,now,room.id);
   return jamSnapshot(getRoom(token),member);
 }
 export function learnDuration(room: Jam, seconds: unknown) {
+  if(room.channel_id)return;
   if(typeof seconds!=="number" || !Number.isFinite(seconds) || seconds<=0 || seconds>86400)throw new HttpError(400,"Duração inválida.");
   const items=playlist(room);
   const item=items.find((p)=>p.id===room.file_id)!;
@@ -199,7 +247,7 @@ export function learnDuration(room: Jam, seconds: unknown) {
 }
 export function leaveJam(room:Jam,member:Member) {
   db.prepare("UPDATE watch_jam_members SET left_at=? WHERE id=?").run(Date.now(),member.id);
-  if(member.role==="host") {
+  if(member.role==="host" && !room.channel_id) {
     const other=db.prepare("SELECT 1 FROM watch_jam_members WHERE room_id=? AND role='host' AND left_at IS NULL AND last_seen_at>? LIMIT 1")
       .get(room.id,Date.now()-hostTimeout);
     if(!other)anchor(room,roomPosition(room),1);
@@ -207,8 +255,9 @@ export function leaveJam(room:Jam,member:Member) {
 }
 export function recoverJams() {
   // Ao reiniciar a API, uma sala volta pausada no último relógio conhecido.
-  const rooms=db.prepare("SELECT * FROM watch_jams WHERE closed_at IS NULL AND expires_at>? AND paused=0").all(Date.now()) as unknown as Jam[];
+  const rooms=db.prepare("SELECT * FROM watch_jams WHERE closed_at IS NULL AND expires_at>? AND paused=0 AND channel_id IS NULL").all(Date.now()) as unknown as Jam[];
   for(const room of rooms) {
+    if(room.cinema_id)room.file_id=room.cinema_id;
     const last=db.prepare("SELECT MAX(last_seen_at) seen FROM watch_jam_members WHERE room_id=? AND role='host'").get(room.id) as {seen:number|null};
     anchor(room,roomPosition(room,Math.min(Date.now(),last.seen??room.anchored_at)),1);
   }

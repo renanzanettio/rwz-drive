@@ -1,5 +1,6 @@
 "use client";
 
+import { Loading } from "./Logo";
 import { useEffect, useState } from "react";
 import { ApiError, filesApi, foldersApi, storageApi, type FolderItem, type StorageUsage } from "@/lib/api-client";
 import { formatBytes } from "@/lib/format";
@@ -29,13 +30,13 @@ export function StoragePanel({ onOpenFolder }: { onOpenFolder: (id: string) => v
   }, [current.id]);
   const total = fileBytes + folders.reduce((sum,folder) => sum + (folder.size_bytes ?? 0),0);
   return <section className={styles.panel}>
-    <p className={styles.eyebrow}>SEU ESPAÇO</p><h1>Armazenamento</h1>
+    <h1>Armazenamento</h1>
     <p className={styles.subtitle}>{usage ? formatBytes(usage.usedBytes) + " usados de " + formatBytes(usage.quotaBytes) : "Calculando…"}</p>
     <nav className={styles.trail} aria-label="Pastas de armazenamento">{trail.map((folder,index) =>
       <button type="button" key={folder.id ?? "root"} disabled={index === trail.length-1}
         onClick={() => setTrail(trail.slice(0,index+1))}>{folder.name}</button>)}</nav>
     {error && <p role="alert">{error}</p>}
-    {loading ? <p role="status">Calculando pastas…</p> : <>
+    {loading ? <Loading label="Calculando pastas"/> : <>
       <div className={styles.total}><strong>{formatBytes(total)}</strong><span>nesta pasta e nas subpastas</span>
         {current.id && <button type="button" onClick={() => onOpenFolder(current.id!)}>Abrir no Drive</button>}</div>
       <ul className={styles.list}>{folders.map((folder) => <li key={folder.id}>

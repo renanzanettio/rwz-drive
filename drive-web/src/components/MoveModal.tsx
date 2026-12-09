@@ -1,5 +1,7 @@
 "use client";
 
+import { Loading } from "./Logo";
+import { Sheet } from "./Sheet";
 import { useEffect, useState } from "react";
 import { foldersApi, type FolderItem } from "@/lib/api-client";
 import { FolderIcon } from "./icons";
@@ -33,9 +35,7 @@ export function MoveModal({
   }, [current.id]);
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <h2 className={styles.modalTitle}>Mover para...</h2>
+    <Sheet title="Mover para" onClose={onCancel}>
 
         <div className={styles.breadcrumbs} style={{ marginBottom: 10 }}>
           {stack.map((s, idx) => (
@@ -54,28 +54,27 @@ export function MoveModal({
         </div>
 
         <div className={styles.moveList}>
-          {loading && <div style={{ padding: 14, fontSize: 13, color: "var(--text-dim)" }}>Carregando...</div>}
+          {loading && <Loading label="Carregando"/>}
           {!loading && folders.length === 0 && (
             <div style={{ padding: 14, fontSize: 13, color: "var(--text-faint)" }}>Nenhuma subpasta aqui.</div>
           )}
           {!loading &&
             folders.map((f) => (
-              <div key={f.id} className={styles.moveRow} onClick={() => setStack([...stack, { id: f.id, name: f.name }])}>
+              <button type="button" key={f.id} className={styles.moveRow} onClick={() => setStack([...stack, { id: f.id, name: f.name }])}>
                 <FolderIcon size={16} />
                 <span>{f.name}</span>
-              </div>
+              </button>
             ))}
         </div>
 
         <div className={styles.modalActions}>
-          <button type="button" className={styles.btn} onClick={onCancel}>
+          <button type="button" className="btn" onClick={onCancel}>
             Cancelar
           </button>
-          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => onMove(current.id)}>
+          <button type="button" className="btn btn-primary" onClick={() => onMove(current.id)}>
             Mover para "{current.name}"
           </button>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

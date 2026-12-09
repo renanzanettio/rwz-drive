@@ -8,6 +8,7 @@ import { env } from "../../config/env";
 import { filePath } from "../../services/storage.service";
 import { getOwnedFileOrThrow } from "../files/files.service";
 import { subtitleText } from "../media/media-settings.service";
+import { relayItem,itemFor } from "../cinema/cinema.service";
 import { getProgress, saveProgress } from "../files/watch-progress.service";
 import { authorizeMember, command, createJam, getRoom, jamSnapshot, joinJam, learnDuration, leaveJam, listJams, preview, touchMember } from "./jam.service";
 
@@ -102,7 +103,7 @@ jamRouter.post("/:token/leave",(req,res,next)=>{
 jamRouter.get("/:token/progress/:file",(req,res,next)=>{
   try{
     const {room,member}=authorizeMember(req.params.token,secret(req));
-    if(room.media_kind==="audio" || member.role!=="host" || !JSON.parse(room.playlist_json).some((p:{id:string})=>p.id===req.params.file))throw new HttpError(403,"Histórico de vídeo restrito ao anfitrião.");
+    if(room.cinema_id || room.channel_id || room.media_kind==="audio" || member.role!=="host" || !JSON.parse(room.playlist_json).some((p:{id:string})=>p.id===req.params.file))throw new HttpError(403,"Histórico de vídeo restrito ao anfitrião.");
     getOwnedFileOrThrow(req.params.file,room.owner_id);
     res.json(getProgress(req.params.file,room.owner_id)??{position_seconds:0,duration_seconds:null,updated_at:null,completed_at:null});
   }catch(error){next(error);}
@@ -110,7 +111,7 @@ jamRouter.get("/:token/progress/:file",(req,res,next)=>{
 jamRouter.put("/:token/progress/:file",commandLimit,(req,res,next)=>{
   try{
     const {room,member}=authorizeMember(req.params.token,secret(req));
-    if(room.media_kind==="audio" || member.role!=="host" || !JSON.parse(room.playlist_json).some((p:{id:string})=>p.id===req.params.file))throw new HttpError(403,"Histórico de vídeo restrito ao anfitrião.");
+    if(room.cinema_id || room.channel_id || room.media_kind==="audio" || member.role!=="host" || !JSON.parse(room.playlist_json).some((p:{id:string})=>p.id===req.params.file))throw new HttpError(403,"Histórico de vídeo restrito ao anfitrião.");
     getOwnedFileOrThrow(req.params.file,room.owner_id);
     const {position_seconds,duration_seconds,expected_updated_at,completed}=req.body??{};
     if(typeof position_seconds!=="number" || !Number.isFinite(position_seconds) || position_seconds<0 || position_seconds>86400
@@ -127,10 +128,21 @@ function mediaAccess(req:Request){
   return { ...auth,access };
 }
 const mediaCounts=new Map<string,number>();
-jamRouter.get("/:token/media/:member/stream/:file",(req,res,next)=>{
+jamRouter.get("/:token/media/:member/stream/:file",async(req,res,next)=>{
   try{
     const {room,member}=mediaAccess(req);
     if((mediaCounts.get(member.id)??0)>=6)throw new HttpError(429,"Muitas conexões de vídeo nesta sala.");
+    if(room.cinema_id) {
+      const check=()=>{try{mediaAccess(req);}catch{res.destroy();}};
+      const unobserve=observe(req.params.token,check), timer=setInterval(check,10000);
+      mediaCounts.set(member.id,(mediaCounts.get(member.id)??0)+1);openResponses.add(res);
+      try {await relayItem(room.owner_id,room.cinema_id,req,res);}
+      finally {
+        unobserve();clearInterval(timer);openResponses.delete(res);
+        const left=(mediaCounts.get(member.id)??1)-1;if(left)mediaCounts.set(member.id,left);else mediaCounts.delete(member.id);
+      }
+      return;
+    }
     const file=getOwnedFileOrThrow(room.file_id,room.owner_id);
     const physical=filePath(room.owner_id,file.storage_name);
     if(!fs.existsSync(physical))throw new HttpError(410,"O arquivo de vídeo não foi encontrado.");
@@ -153,7 +165,7 @@ jamRouter.get("/:token/media/:member/stream/:file",(req,res,next)=>{
     const unobserve=observe(req.params.token,check),timer=setInterval(check,10000);
     res.on("close",()=>{openResponses.delete(res);stream.destroy();clearInterval(timer);unobserve();const remaining=(mediaCounts.get(member.id)??1)-1;if(remaining)mediaCounts.set(member.id,remaining);else mediaCounts.delete(member.id);});
     stream.on("error",()=>res.destroy());stream.pipe(res);
-  }catch(error){next(error);}
+  }catch(error){if(!res.destroyed&&!res.headersSent)next(error);}
 });
 jamRouter.get("/:token/media/:member/subtitles/:file/:subtitle",async(req,res,next)=>{
   try{

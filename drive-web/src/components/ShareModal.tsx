@@ -1,5 +1,6 @@
 "use client";
 
+import { Sheet } from "./Sheet";
 import { useState, type FormEvent } from "react";
 import styles from "@/app/drive/drive.module.css";
 import {
@@ -116,11 +117,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
   }
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div className={`${styles.modal} ${styles.sharesModal}`} onClick={(e) => e.stopPropagation()}>
-        <h2 className={styles.modalTitle}>
-          {mode === "create" ? "Criar compartilhamento" : "Editar compartilhamento"}
-        </h2>
+    <Sheet title={mode === "create" ? "Criar compartilhamento" : "Editar compartilhamento"} onClose={onCancel}>
 
         <form onSubmit={handleSubmit}>
           <div className={styles.field}>
@@ -156,7 +153,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
           </div>
 
           <hr className={styles.sectionDivider} />
-          <div className={styles.sectionTitle}>Permissões</div>
+          <div className={styles.panelLabel}>Permissões</div>
 
           <label className={styles.checkboxRow}>
             <input type="checkbox" checked={allowView} onChange={(e) => setAllowView(e.target.checked)} />
@@ -182,7 +179,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
           {effectiveType === "folder" && (allowUpload || mode === "edit") && (
             <>
               <hr className={styles.sectionDivider} />
-              <div className={styles.sectionTitle}>Limites de upload (opcional)</div>
+              <div className={styles.panelLabel}>Limites de upload (opcional)</div>
               <div className={styles.fieldRow}>
                 <div className={styles.field}>
                   <label className={styles.fieldLabel}>Tam. máx. por arquivo (MB)</label>
@@ -222,7 +219,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
           )}
 
           <hr className={styles.sectionDivider} />
-          <div className={styles.sectionTitle}>
+          <div className={styles.panelLabel}>
             <LockIcon size={13} /> Senha {mode === "edit" && share?.hasPassword ? "(já definida)" : "(opcional)"}
           </div>
           <div className={styles.field}>
@@ -237,7 +234,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
               <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                 <button
                   type="button"
-                  className={styles.btn}
+                  className="btn"
                   disabled={passwordAction || password.trim().length === 0}
                   onClick={() => handlePasswordAction(false)}
                 >
@@ -246,7 +243,7 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
                 {share?.hasPassword && (
                   <button
                     type="button"
-                    className={styles.btn}
+                    className="btn"
                     disabled={passwordAction}
                     onClick={() => handlePasswordAction(true)}
                   >
@@ -258,15 +255,14 @@ export function ShareModal({ mode, type, targetId, targetName, share, onSaved, o
           </div>
 
           <div className={styles.modalActions}>
-            <button type="button" className={styles.btn} onClick={onCancel}>
+            <button type="button" className="btn" onClick={onCancel}>
               Cancelar
             </button>
-            <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
               {mode === "create" ? "Criar link" : "Salvar"}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Sheet>
   );
 }

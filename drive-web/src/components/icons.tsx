@@ -201,3 +201,42 @@ export function MailIcon({ size, className }: IconProps) {
     </svg>
   );
 }
+
+export function TvIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="M3 7h18v13H3z M7 2l5 5 5-5" /></svg>;
+}
+
+export function MusicIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="M9 17V6l11-3v12 M9 17a3 3 0 1 1-3-3h3 M20 15a3 3 0 1 1-3-3h3" /></svg>;
+}
+
+export function CheckIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="m4 12 5 5L20 6" /></svg>;
+}
+
+export function BackIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="m14 5-7 7 7 7" /></svg>;
+}
+
+export function CloseIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="m6 6 12 12 M18 6 6 18" /></svg>;
+}
+
+export function GridIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" /></svg>;
+}
+
+export function StarIcon({ size, className }: IconProps) {
+  return <svg {...base(size)} aria-hidden="true" className={className}><path d="m12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" /></svg>;
+}
+
+const playerPaths = {
+  play:"m8 4 12 8-12 8z", pause:"M8 5v14 M16 5v14",
+  previous:"M5 4v16 M18 5 7 12l11 7z", next:"M19 4v16 M6 5l11 7-11 7z",
+  window:"M3 4h18v16H3z M3 8h18",
+  fullscreen:"M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6",
+  pip:"M3 4h18v16H3z M12 11h7v7h-7z", settings:"M3 7h5m5 0h8 M3 17h9m5 0h4 M8 4v6 M15 14v6",
+};
+export function PlayerIcon({ name,size=20 }:IconProps & {name:keyof typeof playerPaths}) {
+  return <svg {...base(size)} aria-hidden="true"><path d={playerPaths[name]}/></svg>;
+}

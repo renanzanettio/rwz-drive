@@ -1,4 +1,5 @@
 "use client";
+import { Loading } from "./Logo";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { jamApi, type JamCommand, type JamState } from "@/lib/jam-api";
@@ -77,6 +78,18 @@ export function JamRoom({token}:{token:string}){
     document.addEventListener("visibilitychange",visible);window.addEventListener("online",visible);
     return()=>{active=false;abort.abort();if(retry)clearTimeout(retry);clearInterval(heartbeat);clearInterval(freshness);document.removeEventListener("visibilitychange",visible);window.removeEventListener("online",visible);};
   },[secret,token,terminal]);
+  // Refresh at the program boundary even when the next heartbeat is still seconds away.
+  useEffect(() => {
+    if (!secret || terminal || !room?.value.live_channel) return;
+    const duration = room.value.playlist[0]?.duration;
+    if (!duration) return;
+    const remaining = (duration - room.value.position_seconds) * 1000 - (performance.now() - room.receivedAt);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void jamApi.state(token, secret).then(state => { if (active) accept(state); }).catch(() => {});
+    }, Math.max(100, remaining + 100));
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [room, secret, terminal, token]);
   async function join(event:React.FormEvent){
     event.preventDefault();setBusy(true);setError("");
     try{const entry=await jamApi.join(token,name,host);try{sessionStorage.setItem(key,entry.secret);}catch{}accept(entry.state);setSecret(entry.secret);}
@@ -106,31 +119,31 @@ export function JamRoom({token}:{token:string}){
   const invitation=typeof window!=="undefined"?window.location.origin+"/jam/"+token:"";
   return <main className={styles.page}>
     <header className={styles.header}><a className={styles.brand} href="/drive"><span>RWZ</span> Drive <b>Jam</b></a>
-      {state&&!terminal&&<div className={styles.headerActions}><span className={online?styles.connected:styles.disconnected} role="status">{online?"Sala conectada":"Reconectando…"}</span><button type="button" className={styles.button} onClick={()=>void leave()}>Sair da Jam</button></div>}
+      {state&&!terminal&&<div className={styles.headerActions}><span className={online?styles.connected:styles.disconnected} role="status">{online?"Sala conectada":"Reconectando…"}</span><button type="button" className="btn" onClick={()=>void leave()}>Sair da Jam</button></div>}
     </header>
-    {loading?<p role="status" className={styles.empty}>Abrindo convite…</p>:terminal?<section className={styles.entry}><p className={styles.eyebrow}>SESSÃO FINALIZADA</p><h1>{terminal}</h1><a className={styles.button} href="/drive">Voltar ao Drive</a></section>:!secret?<section className={styles.entry}>
-      <p className={styles.eyebrow}>UMA SESSÃO EM BOA COMPANHIA</p><h1>{preview?.name??"Vamos assistir juntos"}</h1><p>{preview?.title}</p>
+    {loading?<Loading label="Abrindo convite"/>:terminal?<section className={styles.entry}><h1>{terminal}</h1><a className="btn" href="/drive">Voltar ao Drive</a></section>:!secret?<section className={styles.entry}>
+      <h1>{preview?.name??"Vamos assistir juntos"}</h1><p>{preview?.title}</p>
       <form onSubmit={join}><label>Como podemos te chamar?<input autoComplete="nickname" required maxLength={40} value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome"/></label>
         <label className={styles.check}><input type="checkbox" checked={host} onChange={e=>setHost(e.target.checked)}/> Sou o anfitrião desta Jam</label>
         <p className={styles.hint}>{host?"Use a mesma conta que criou a sala.":"Você pode entrar pelo convite, sem criar conta."}</p>
         {error&&<p role="alert" className={styles.error}>{error}</p>}
-        <button className={styles.primary} disabled={busy}>{busy?"Entrando…":"Entrar na Jam"}</button>
+        <button className="btn btn-primary" disabled={busy}>{busy?"Entrando…":"Entrar na Jam"}</button>
       </form></section>:room&&state?<>
-      <div className={styles.titleRow}><div><p className={styles.eyebrow}>{state.media_kind==="audio"?"OUVINDO JUNTOS":"ASSISTINDO JUNTOS"}</p><h1>{state.name}</h1><p>{state.show&&state.show!==state.name?state.show+" · ":""}{state.title}</p></div><span className={styles.badge}>{state.participants.length} na sala</span></div>
+      <div className={styles.titleRow}><div><h1>{state.name}</h1><p>{state.show&&state.show!==state.name?state.show+" · ":""}{state.title}</p></div><span className={styles.badge}>{state.participants.length} na sala</span></div>
       {error&&<p className={styles.error} role="alert">{error}</p>}
       <div className={styles.layout}><section className={styles.main}>
-        <JamPlayer key={state.media_kind==="audio"?"audio":state.file_id} room={room} token={token} secret={secret} online={online} busy={busy} send={send}/>
-        <div className={styles.now}><div><h2>{state.title}</h2><p>{state.can_control?"Seus comandos valem para todos na sala.":"O anfitrião controla a reprodução. Os ajustes deste aparelho são independentes."}</p></div>
-          <label>{state.media_kind==="audio"?"Música":"Episódio"}<select aria-label={state.media_kind==="audio"?"Música da Jam":"Episódio da Jam"} disabled={!state.can_control||busy||!online} value={state.file_id} onChange={e=>void send({action:"select",file_id:e.target.value})}>
-            {state.playlist.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label></div>
+        <JamPlayer key={state.media_kind} room={room} token={token} secret={secret} online={online} busy={busy} send={send}/>
+        <div className={styles.now}><div><h2>{state.title}</h2><p>{state.live_channel?"A sala acompanha a programação ao vivo do canal.":state.can_control?"Seus comandos valem para todos na sala.":"O anfitrião controla a reprodução. Os ajustes deste aparelho são independentes."}</p></div>
+          {!state.live_channel && <label>{state.media_kind==="audio"?"Música":"Episódio"}<select aria-label={state.media_kind==="audio"?"Música da Jam":"Episódio da Jam"} disabled={!state.can_control||busy||!online} value={state.file_id} onChange={e=>void send({action:"select",file_id:e.target.value})}>
+            {state.playlist.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}</div>
       </section><aside className={styles.sidebar}>
         <section className={styles.card}><h2>Na sala</h2><ul className={styles.members}>{state.participants.map(person=><li key={person.id}><span className={styles.avatar}>{person.name.slice(0,1).toUpperCase()}</span><div><strong>{person.name}{person.id===state.member_id?" (você)":""}</strong><small>{person.role==="host"?"Anfitrião":"Convidado"}</small></div>
           {state.is_host&&person.role==="guest"&&<button type="button" className={styles.remove} disabled={busy} aria-label={"Remover "+person.name} onClick={()=>void send({action:"kick",member_id:person.id})}>×</button>}</li>)}</ul></section>
         {state.is_host&&<><section className={styles.card}><h2>Convide seus amigos</h2><p>Envie o link para seus amigos entrarem na sessão.</p><input aria-label="Link do convite" readOnly value={invitation} onFocus={e=>e.currentTarget.select()}/>
-          <button type="button" className={styles.primary} onClick={async()=>{try{await navigator.clipboard.writeText(invitation);setCopied(true);}catch{setError("Selecione o link acima e copie para enviar.");}}}>{copied?"Link copiado":"Copiar convite"}</button><small>Válido até {new Date(state.expires_at).toLocaleString("pt-BR")}.</small></section>
-          <section className={styles.card}><h2>Sua sessão</h2><label className={styles.check}><input type="checkbox" disabled={busy||!online} checked={state.guests_control} onChange={e=>void send({action:"settings",guests_control:e.target.checked,auto_next:state.auto_next})}/> Permitir controles dos convidados</label>
-            <label className={styles.check}><input type="checkbox" disabled={busy||!online} checked={state.auto_next} onChange={e=>void send({action:"settings",guests_control:state.guests_control,auto_next:e.target.checked})}/> {state.media_kind==="audio"?"Próxima música automática":"Próximo episódio automático"}</label>
-            <button type="button" className={styles.danger} disabled={busy} onClick={()=>setConfirmClose(true)}>Encerrar Jam</button></section></>}
+          <button type="button" className="btn btn-primary" onClick={async()=>{try{await navigator.clipboard.writeText(invitation);setCopied(true);}catch{setError("Selecione o link acima e copie para enviar.");}}}>{copied?"Link copiado":"Copiar convite"}</button><small>Válido até {new Date(state.expires_at).toLocaleString("pt-BR")}.</small></section>
+          <section className={styles.card}><h2>Sua sessão</h2>{!state.live_channel && <><label className={styles.check}><input type="checkbox" disabled={busy||!online} checked={state.guests_control} onChange={e=>void send({action:"settings",guests_control:e.target.checked,auto_next:state.auto_next})}/> Permitir controles dos convidados</label>
+            <label className={styles.check}><input type="checkbox" disabled={busy||!online} checked={state.auto_next} onChange={e=>void send({action:"settings",guests_control:state.guests_control,auto_next:e.target.checked})}/> {state.media_kind==="audio"?"Próxima música automática":"Próximo episódio automático"}</label></>}
+            <button type="button" className="btn btn-danger" disabled={busy} onClick={()=>setConfirmClose(true)}>Encerrar Jam</button></section></>}
       </aside></div>
     </>:null}
     {confirmClose&&<ConfirmModal title="Encerrar esta Jam?" description="Todos sairão da sessão e o convite deixará de funcionar. Você pode criar outra Jam depois." confirmLabel="Encerrar Jam" danger onCancel={()=>setConfirmClose(false)} onConfirm={async()=>{await send({action:"close"});setConfirmClose(false);}}/>}

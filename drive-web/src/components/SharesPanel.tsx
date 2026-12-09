@@ -1,5 +1,7 @@
 "use client";
 
+import { Sheet } from "./Sheet";
+import { Loading } from "./Logo";
 import { useEffect, useState } from "react";
 import styles from "@/app/drive/drive.module.css";
 import { sharesApi, ApiError, type ShareItem } from "@/lib/api-client";
@@ -82,7 +84,7 @@ export function SharesPanel({ notify }: { notify: (message: string, danger?: boo
         Compartilhamentos públicos
       </h1>
 
-      {loading && <p style={{ color: "var(--text-dim)" }}>Carregando...</p>}
+      {loading && <Loading label="Carregando"/>}
 
       {!loading && shares.length === 0 && (
         <div className={styles.emptySharesState}>
@@ -129,7 +131,7 @@ export function SharesPanel({ notify }: { notify: (message: string, danger?: boo
                 <button className={styles.iconBtn} title="Editar" onClick={() => setEditingShare(share)}>
                   <EditIcon size={16} />
                 </button>
-                <button className={styles.btn} onClick={() => toggleStatus(share)}>
+                <button className="btn" onClick={() => toggleStatus(share)}>
                   {share.displayStatus === "revoked" ? "Reativar" : "Revogar"}
                 </button>
                 <button className={styles.iconBtn} title="Excluir" onClick={() => setDeletingShare(share)}>
@@ -155,15 +157,7 @@ export function SharesPanel({ notify }: { notify: (message: string, danger?: boo
       )}
 
       {deletingShare && (
-        <div
-          className={styles.overlay}
-          onClick={() => {
-            setDeletingShare(null);
-            setDeleteContentToo(false);
-          }}
-        >
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-            <h2 className={styles.modalTitle}>Excluir compartilhamento</h2>
+        <Sheet title="Excluir compartilhamento" onClose={()=>{setDeletingShare(null);setDeleteContentToo(false);}}>
             <p style={{ color: "var(--text-dim)", fontSize: 13.5, marginBottom: 14 }}>
               O link de "{deletingShare.name}" deixará de funcionar.
             </p>
@@ -174,7 +168,7 @@ export function SharesPanel({ notify }: { notify: (message: string, danger?: boo
             <div className={styles.modalActions} style={{ marginTop: 14 }}>
               <button
                 type="button"
-                className={styles.btn}
+                className="btn"
                 onClick={() => {
                   setDeletingShare(null);
                   setDeleteContentToo(false);
@@ -182,12 +176,11 @@ export function SharesPanel({ notify }: { notify: (message: string, danger?: boo
               >
                 Cancelar
               </button>
-              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={confirmDelete}>
+              <button type="button" className="btn btn-danger" onClick={confirmDelete}>
                 Excluir compartilhamento
               </button>
             </div>
-          </div>
-        </div>
+        </Sheet>
       )}
     </div>
   );

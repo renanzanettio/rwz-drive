@@ -1,3 +1,4 @@
+import { onlinePrograms } from "./online.service";
 import { randomInt } from "node:crypto";
 import { db } from "../../db";
 import { uuid } from "../../utils/uuid";
@@ -5,6 +6,7 @@ import { HttpError } from "../../middlewares/errorHandler";
 import { getMediaCatalog } from "../media/media.service";
 
 interface Program {
+  external?: boolean;
   file_id: string;
   title: string;
   show: string;
@@ -49,12 +51,13 @@ export function saveChannel(owner: string, body: any, id?: string) {
     throw new HttpError(400, "Selecione de 1 a 100 séries.");
   }
   const catalog = getMediaCatalog(owner);
-  const shows = selected.map((showId: string) => {
-    const show = catalog.titles.find((t) => t.id === showId && t.kind === "series");
-    if (!show) throw new HttpError(400, "Uma das séries foi removida da coleção.");
-    return show;
-  });
-  const groups = shows.map((show) => {
+  const groups: Program[][] = selected.map((showId:string) => {
+    const show = catalog.titles.find(t=>t.id===showId && t.kind==="series");
+    if(!show) {
+      const online=onlinePrograms(owner,showId);
+      if(!online.length)throw new HttpError(400,"Uma série foi removida ou está sem episódios preparados.");
+      return body.mode==="shuffle"?shuffled(online):online;
+    }
     const programs = show.seasons.flatMap((s) => s.episodes).map((episode) => {
       const duration = episode.duration_seconds;
       if (!duration || !Number.isFinite(duration) || duration <= 0 || duration > 86400) {
@@ -87,8 +90,9 @@ export function saveChannel(owner: string, body: any, id?: string) {
 }
 
 function availableFiles(owner: string): Set<string> {
-  const rows = db.prepare("SELECT id FROM files WHERE owner_id=? AND deleted_at IS NULL AND mime_type LIKE 'video/%'")
-    .all(owner) as unknown as { id: string }[];
+  const rows = db.prepare(`SELECT id FROM files WHERE owner_id=? AND deleted_at IS NULL AND mime_type LIKE 'video/%'
+    UNION ALL SELECT e.item_id FROM tv_online_episodes e JOIN tv_online_shows s ON s.id=e.show_id WHERE s.owner_id=?`)
+    .all(owner,owner) as unknown as { id: string }[];
   return new Set(rows.map((row) => row.id));
 }
 
@@ -140,8 +144,8 @@ export function listChannels(owner: string) {
   return { channels: channels.map((channel) => channelView(channel, now, files)) };
 }
 
-export function getChannel(owner: string, id: string) {
-  return channelView(ownedChannel(owner, id), Date.now(), availableFiles(owner));
+export function getChannel(owner: string, id: string, now = Date.now()) {
+  return channelView(ownedChannel(owner, id), now, availableFiles(owner));
 }
 
 export function deleteChannel(owner: string, id: string) {

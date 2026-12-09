@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "@/components/Logo";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -64,8 +65,8 @@ function RegisterForm() {
     <div className={styles.authScreen}>
       <div className={styles.authCard}>
         <div className={styles.brand}>
-          <div className={styles.brandMark}>RWZ</div>
-          <span className={styles.brandName}>RWZ Drive</span>
+          <Logo size={52} />
+          <span className="wordmark auth-wordmark">rwz drive</span>
         </div>
 
         {checkingStatus && <p className={styles.subtitle}>Carregando...</p>}
@@ -77,7 +78,7 @@ function RegisterForm() {
               Este RWZ Drive já tem um administrador. Novas contas só podem ser criadas com um link de convite —
               peça um pra quem administra este servidor, ou cole o código do convite abaixo.
             </p>
-            <div className={styles.field}>
+            <div className="field">
               <label className={styles.label} htmlFor="inviteToken">
                 Código do convite
               </label>
@@ -97,10 +98,10 @@ function RegisterForm() {
             <h1 className={styles.title}>Criar conta</h1>
             <p className={styles.subtitle}>Leva menos de um minuto.</p>
 
-            {error && <div className={styles.error}>{error}</div>}
+            {error && <div role="alert" className={styles.error}>{error}</div>}
 
             <form onSubmit={handleSubmit}>
-              <div className={styles.field}>
+              <div className="field">
                 <label className={styles.label} htmlFor="username">
                   Usuário
                 </label>
@@ -117,7 +118,7 @@ function RegisterForm() {
                 />
               </div>
 
-              <div className={styles.field}>
+              <div className="field">
                 <label className={styles.label} htmlFor="password">
                   Senha
                 </label>
@@ -133,7 +134,7 @@ function RegisterForm() {
                 />
               </div>
 
-              <div className={styles.field}>
+              <div className="field">
                 <label className={styles.label} htmlFor="confirmPassword">
                   Confirmar senha
                 </label>
@@ -149,7 +150,7 @@ function RegisterForm() {
                 />
               </div>
 
-              <button type="submit" className={styles.submit} disabled={loading}>
+              <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
                 {loading ? "Criando..." : "Criar conta"}
               </button>
             </form>

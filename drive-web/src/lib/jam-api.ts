@@ -2,6 +2,8 @@ import { ApiError, type WatchProgress } from "./api-client";
 import { withImpersonation } from "./impersonation";
 
 export interface JamState {
+  external_video?: boolean;
+  live_channel?: boolean;
   media_kind:"audio"|"video";artist:string;album:string;
   name:string; revision:number; server_now:number; expires_at:number;
   file_id:string; title:string; show:string; position_seconds:number;paused:boolean;playback_rate:number;
@@ -21,6 +23,8 @@ async function request<T>(path:string,init:RequestInit={},secret?:string):Promis
 }
 export const jamApi={
   create:(file:string,guestsControl:boolean,position?:number,music?:{playlist_id?:string;file_ids?:string[]})=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({file_id:file,guests_control:guestsControl,position_seconds:position,...music})}),
+  createExternal:(id:string,guests:boolean,position:number)=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({cinema_id:id,guests_control:guests,position_seconds:position})}),
+  createChannel:(channelId:string)=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({channel_id:channelId})}),
   list:()=>request<{rooms:{token:string;name:string;expires_at:number}[]}>("/rooms"),
   preview:(token:string)=>request<{name:string;title:string;expires_at:number;media_kind:"audio"|"video"}>(`/${token}/preview`),
   join:(token:string,name:string,host:boolean)=>request<JamMembership>(`/${token}/join`,{method:"POST",body:JSON.stringify({name,host})}),

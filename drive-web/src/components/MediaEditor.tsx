@@ -1,5 +1,6 @@
 "use client";
 
+import { Sheet } from "./Sheet";
 import { useState } from "react";
 import { ApiError, filesApi, mediaApi, type MediaCatalog, type MediaTitle } from "@/lib/api-client";
 import { DrivePicker } from "./DrivePicker";
@@ -44,20 +45,18 @@ export function MediaEditor({ title, onSaved, onCancel }: {
     finally { setBusy(false); }
   }
   return <>
-    <div className={styles.overlay} onClick={() => { if (!busy) onCancel(); }}>
-      <form className={styles.dialog} role="dialog" aria-modal="true" aria-label="Editar título" onSubmit={save} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.heading}><h2>Editar {title.kind === "series" ? "série" : "filme"}</h2>
-          <button type="button" className={styles.button} disabled={busy} onClick={onCancel}>Fechar</button></div>
+    <Sheet title={title.kind==="series"?"Editar série":"Editar filme"} onClose={()=>{if(!busy) onCancel();}}>
+      <form className={styles.form} onSubmit={save}>
         {error && <p role="alert" className={styles.error}>{error}</p>}
         <label>Nome<input value={name} maxLength={255} required onChange={(e) => setName(e.target.value)} /></label>
         <label>Descrição<textarea value={description} maxLength={4000} rows={3} onChange={(e) => setDescription(e.target.value)} /></label>
         <div className={styles.coverRow}>
           {cover && <img src={filesApi.streamUrl(cover)} alt="Capa selecionada" className={styles.cover} />}
           <div className={styles.actions}>
-            <button type="button" className={styles.button} disabled={busy} onClick={() => setPicker(true)}>Escolher capa do Drive</button>
-            <label className={styles.button}>Enviar capa<input type="file" accept="image/*" hidden disabled={busy}
+            <button type="button" className="btn" disabled={busy} onClick={() => setPicker(true)}>Escolher capa do Drive</button>
+            <label className="btn">Enviar capa<input type="file" accept="image/*" hidden disabled={busy}
               onChange={(e) => { const file = e.target.files?.[0]; if (file) void upload(file); e.target.value = ""; }} /></label>
-            <button type="button" className={styles.button} disabled={busy || !cover} onClick={() => setCover(null)}>Usar capa da pasta</button>
+            <button type="button" className="btn" disabled={busy || !cover} onClick={() => setCover(null)}>Usar capa da pasta</button>
           </div>
         </div>
         <h3>Nomes e ordem dos episódios</h3>
@@ -69,10 +68,10 @@ export function MediaEditor({ title, onSaved, onCancel }: {
           <button type="button" aria-label={"Subir " + names[id]} disabled={index === 0} onClick={() => move(index,-1)}>↑</button>
           <button type="button" aria-label={"Descer " + names[id]} disabled={index === ids.length-1} onClick={() => move(index,1)}>↓</button>
         </li>)}</ol>
-        <div className={styles.actions}><button type="button" className={styles.button} disabled={busy} onClick={onCancel}>Cancelar</button>
-          <button type="submit" className={styles.primary} disabled={busy}>{busy ? "Salvando…" : "Salvar alterações"}</button></div>
+        <div className={styles.actions}><button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancelar</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Salvando…" : "Salvar alterações"}</button></div>
       </form>
-    </div>
+    </Sheet>
     {picker && <DrivePicker mode="image" onImage={(file) => { setCover(file.id); setPicker(false); }} onCancel={() => setPicker(false)} />}
   </>;
 }

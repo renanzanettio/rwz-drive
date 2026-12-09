@@ -3,6 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, filesApi, mediaApi, type VideoDetails, type WatchProgress } from "@/lib/api-client";
 import styles from "./VideoPlayer.module.css";
+import { bindMediaSession } from "@/lib/media-session";
+import { formatDuration } from "@/lib/format";
+import { Sheet } from "./Sheet";
+import {useCinemaProgress} from "@/lib/cinema-progress";
+import { apiUrl } from "@/lib/cinema";
+import { usePlayerWindow } from "./usePlayerWindow";
+import { BackIcon, PlayerIcon } from "./icons";
 import { CreateJamButton } from "./JamActions";
 
 export function VideoPlayer({
@@ -11,18 +18,22 @@ export function VideoPlayer({
   className,
   onProgress,
   onEnded,
-  live,
+  live, windowMode, onBack, onPrevious, onNext, episodeLabel, artwork, showName, extraControls, overlay, onFullscreen, onSurfaceTap,
 }: {
   fileId: string;
   title: string;
   className?: string;
   onProgress?: (progress: WatchProgress) => void;
   onEnded?: () => void;
-  live?: { position: number; receivedAt: number };
+  onBack?:()=>void; onPrevious?:()=>void; onNext?:()=>void;
+  episodeLabel?:string; artwork?:string; showName?:string; extraControls?:React.ReactNode; overlay?:React.ReactNode; onFullscreen?:()=>void; onSurfaceTap?:()=>void;
+  windowMode?: ReturnType<typeof usePlayerWindow>;
+  live?: { external?:boolean; channelId: string; position: number; receivedAt: number };
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  useCinemaProgress(videoRef,live?.external?fileId:"",true,"","","");
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
   const onEndedRef = useRef(onEnded);
@@ -108,7 +119,7 @@ export function VideoPlayer({
       video.defaultPlaybackRate = video.playbackRate;
       ready = true;
       setLoading(false);
-      if (Number.isFinite(video.duration) && video.duration > 0 && video.duration <= 86400) {
+      if (!clock?.external && Number.isFinite(video.duration) && video.duration > 0 && video.duration <= 86400) {
         mediaApi.updateVideo(fileId, { duration_seconds: video.duration }).catch(() => {});
       }
     };
@@ -158,7 +169,7 @@ export function VideoPlayer({
       revision = progress.updated_at;
       initialPosition = progress.completed_at ? 0 : progress.position_seconds;
       savedPosition = initialPosition;
-      video.src = filesApi.streamUrl(fileId);
+      video.src = liveRef.current?.external ? apiUrl("/items/"+fileId+"/video") : filesApi.streamUrl(fileId);
     }).catch((err) => {
       if (disposed) return;
       setLoading(false);
@@ -188,12 +199,14 @@ export function VideoPlayer({
     let active = true;
     setDetails(null);
     setSubtitle("");
+    if(liveRef.current?.external)return;
     mediaApi.video(fileId).then((data) => { if (active) setDetails(data); }).catch(() => {});
     return () => { active = false; };
   }, [fileId]);
 
   useEffect(() => {
-    setPipAvailable(Boolean(document.pictureInPictureEnabled));
+    const video=videoRef.current as HTMLVideoElement & {webkitSupportsPresentationMode?:(mode:string)=>boolean};
+    setPipAvailable(Boolean(document.pictureInPictureEnabled || video?.webkitSupportsPresentationMode?.("picture-in-picture")));
     try {
       const saved = JSON.parse(localStorage.getItem("rwz-player-options") || "{}");
       if (["16","22","30"].includes(saved.size)) setSubtitleSize(saved.size);
@@ -228,16 +241,107 @@ export function VideoPlayer({
   }
   useEffect(() => { applySubtitles(); }, [subtitle, delay, details]);
 
+  const [sessionActive,setSessionActive]=useState(false);
+  const [paused,setPaused]=useState(true);
+  const [visible,setVisible]=useState(true);
+  const [settings,setSettings]=useState(false);
+  const [blocked,setBlocked]=useState(false);
+  const [buffering,setBuffering]=useState(false);
+  const [position,setPosition]=useState(0);
+  const [duration,setDuration]=useState(0);
+  const [feedback,setFeedback]=useState("");
+  const localWindow = usePlayerWindow(containerRef);
+  const playerWindow = windowMode ?? localWindow;
+  const hideTimer=useRef<number>();
+  const [volume,setVolume]=useState(1);
+  const tapTimer=useRef<number>();
+  const tapZone=useRef(0);
+  const callbacks=useRef({onPrevious,onNext,onFullscreen});
+  callbacks.current={onPrevious,onNext,onFullscreen};
+  const isLive=!!live;
+  function scheduleHide() {
+    clearTimeout(hideTimer.current);
+    hideTimer.current=window.setTimeout(()=>setVisible(false),3000);
+  }
+  function showControls(){setVisible(true);scheduleHide();}
+  useEffect(()=>{
+    const other=(e:Event)=>{if((e as CustomEvent).detail?.source!=="drive-video")setSessionActive(false);};
+    window.addEventListener("rwz-media-play",other);return()=>window.removeEventListener("rwz-media-play",other);
+  },[]);
+  function start(){void videoRef.current?.play().catch(()=>setBlocked(true));}
+  function toggle(){const video=videoRef.current;if(video?.paused) start();else video?.pause();}
+  useEffect(()=>{
+    if(paused || loading || buffering || error || settings) return;
+    scheduleHide();
+    return ()=>clearTimeout(hideTimer.current);
+  },[paused,loading,buffering,error,settings]);
+  useEffect(()=>()=>clearTimeout(hideTimer.current),[]);
+  useEffect(()=>{if(!feedback)return;const timer=setTimeout(()=>setFeedback(""),650);return()=>clearTimeout(timer);},[feedback]);
+  useEffect(()=>()=>clearTimeout(tapTimer.current),[]);
+  function tap(event:React.MouseEvent<HTMLButtonElement>){
+    onSurfaceTap?.();
+    if(event.detail===0){if(isLive)showControls();else toggle();return;}
+    const bounds=event.currentTarget.getBoundingClientRect();
+    const zone=Math.floor(3*(event.clientX-bounds.left)/bounds.width);
+    if(tapTimer.current && tapZone.current===zone){
+      clearTimeout(tapTimer.current);tapTimer.current=undefined;
+      if(!isLive){if(zone===1) toggle();else {seek(zone===0?-10:10);setFeedback(zone===0?"−10":"+10");}}
+      showControls();return;
+    }
+    clearTimeout(tapTimer.current);tapZone.current=zone;
+    tapTimer.current=window.setTimeout(()=>{setVisible(value=>!value);scheduleHide();tapTimer.current=undefined;},250);
+  }
+  useEffect(()=>{
+    if(!sessionActive)return;
+    const video=videoRef.current!;
+    return bindMediaSession(video,{title,artist:showName,artwork},{
+      play:start,pause:()=>video.pause(),
+      previous:onPrevious?()=>callbacks.current.onPrevious?.():undefined,
+      next:onNext?()=>callbacks.current.onNext?.():undefined,
+      seek:isLive?undefined:time=>{if(Number.isFinite(video.duration))video.currentTime=Math.max(0,Math.min(video.duration,time));}
+    });
+  },[sessionActive,fileId,title,showName,artwork,isLive,!!onPrevious,!!onNext]);
+  useEffect(()=>{
+    if(paused || !navigator.wakeLock)return;
+    let active=true;
+    let ticket=0;
+    let lock:WakeLockSentinel|null=null;
+    async function acquire(){
+      if(document.hidden || (lock && !lock.released))return;
+      const id=++ticket;
+      try{const next=await navigator.wakeLock.request("screen");if(!active || id!==ticket)await next.release();else lock=next;}catch{}
+    }
+    void acquire();document.addEventListener("visibilitychange",acquire);
+    return()=>{active=false;void lock?.release().catch(()=>{});document.removeEventListener("visibilitychange",acquire);};
+  },[paused]);
+  useEffect(()=>{
+    const video=videoRef.current!;
+    const orientation=screen.orientation as ScreenOrientation & {lock?:(mode:string)=>Promise<void>};
+    const lock=()=>{try{void orientation?.lock?.("landscape").catch(()=>{});}catch{}};
+    const unlock=()=>{try{orientation?.unlock();}catch{}};
+    const change=()=>{if(document.fullscreenElement?.contains(video))lock();else unlock();};
+    document.addEventListener("fullscreenchange",change);video.addEventListener("webkitbeginfullscreen",lock);video.addEventListener("webkitendfullscreen",unlock);
+    return()=>{document.removeEventListener("fullscreenchange",change);video.removeEventListener("webkitbeginfullscreen",lock);video.removeEventListener("webkitendfullscreen",unlock);};
+  },[]);
   async function fullscreen() {
+    if(containerRef.current?.closest("[data-player-window=true]")) playerWindow.leave();
+    if(callbacks.current.onFullscreen){callbacks.current.onFullscreen();return;}
+    const video=videoRef.current as HTMLVideoElement & {webkitEnterFullscreen?:()=>void};
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else await containerRef.current?.requestFullscreen();
+      else if(containerRef.current?.requestFullscreen) await containerRef.current.requestFullscreen();
+      else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
+      else setError("Tela cheia indisponível neste navegador.");
     } catch { setError("Tela cheia indisponível neste navegador."); }
   }
   async function pip() {
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
-      else await videoRef.current?.requestPictureInPicture();
+      else if(document.pictureInPictureEnabled)await videoRef.current?.requestPictureInPicture();
+      else {
+        const video=videoRef.current as HTMLVideoElement & {webkitPresentationMode?:string;webkitSetPresentationMode?:(mode:string)=>void};
+        video.webkitSetPresentationMode?.(video.webkitPresentationMode==="picture-in-picture"?"inline":"picture-in-picture");
+      }
     } catch { setError("Picture-in-picture indisponível para este vídeo."); }
   }
   function seek(seconds: number) {
@@ -246,12 +350,12 @@ export function VideoPlayer({
   }
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.altKey || event.metaKey || (event.target as HTMLElement)?.closest("input,textarea,select,button,[contenteditable]")) return;
+      if (event.ctrlKey || event.altKey || event.metaKey || (event.target as HTMLElement)?.closest("dialog[open],input,textarea,select,button,[contenteditable]")) return;
       const video = videoRef.current;
       if (!video) return;
       if ([" ","ArrowLeft","ArrowRight"].includes(event.key)) event.preventDefault();
       if (event.key === " ") {
-        if (video.paused) void video.play().catch(() => {}); else video.pause();
+        if (video.paused) start(); else video.pause();
       }
       if (!liveRef.current && event.key === "ArrowLeft") seek(-10);
       if (!liveRef.current && event.key === "ArrowRight") seek(10);
@@ -278,35 +382,55 @@ export function VideoPlayer({
     finally { setUploading(false); }
   }
 
-  return (
-    <div ref={containerRef} className={styles.player} style={{
-      "--subtitle-size": subtitleSize + "px", "--subtitle-color": subtitleColor,
-    } as React.CSSProperties}>
-      <video ref={videoRef} controls autoPlay playsInline preload="metadata" aria-label={title} className={className}>
-        {details?.subtitles.map((track) => <track key={track.id} kind="subtitles" label={track.label}
-          data-subtitle-id={track.id} src={mediaApi.subtitleUrl(fileId, track.id)} onLoad={applySubtitles} />)}
-      </video>
-      <div className={styles.controls} aria-label="Controles adicionais do vídeo">
-        {!live && <CreateJamButton fileId={fileId} position={() => videoRef.current?.currentTime ?? 0} />}
-        {!live && <><button type="button" onClick={() => seek(-10)} title="Voltar 10 segundos">−10s</button>
-          <button type="button" onClick={() => seek(10)} title="Avançar 10 segundos">+10s</button>
-          <label>Velocidade<select value={speed} onChange={(event) => setSpeed(event.target.value)}>
-            {["0.5","0.75","1","1.25","1.5","2"].map((value) => <option key={value} value={value}>{value}×</option>)}
-          </select></label></>}
-        {live && <button type="button" onClick={() => {
-          const clock = liveRef.current;
-          const video = videoRef.current;
-          if (clock && video) {
-            video.currentTime = Math.min(video.duration - 0.1, clock.position + (Date.now()-clock.receivedAt)/1000);
-            void video.play().catch(() => {});
-          }
-        }}>Retomar ao vivo</button>}
-        <button type="button" onClick={() => void fullscreen()}>Tela cheia</button>
-        {pipAvailable && <button type="button" onClick={() => void pip()}>Miniatura (PiP)</button>}
+  const show=visible||paused||loading||buffering||!!error||settings;
+  function changeDelay(value:number){
+    const next=Math.max(-60,Math.min(60,value));setDelay(next);setDelayInput(String(next));
+  }
+  return <div ref={containerRef} data-player-window={localWindow.expanded} className={styles.player} onPointerMove={e=>{if(e.pointerType==="mouse" && !tapTimer.current)showControls();}}
+    onFocusCapture={showControls} style={{"--subtitle-size":subtitleSize+"px","--subtitle-color":subtitleColor} as React.CSSProperties}>
+    <video ref={videoRef} autoPlay playsInline preload="metadata" poster={artwork} aria-label={title} className={className}
+      onLoadedMetadata={e=>{setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0);}}
+      onCanPlay={()=>setBuffering(false)}
+      onLoadedData={()=>{if(videoRef.current?.paused && videoRef.current.autoplay)start();}}
+      onPlaying={()=>{setSessionActive(true);setPaused(false);setBlocked(false);setBuffering(false);showControls();}}
+      onPause={()=>{setPaused(true);setVisible(true);setBuffering(false);}}
+      onWaiting={()=>setBuffering(true)} onVolumeChange={e=>setVolume(e.currentTarget.muted?0:e.currentTarget.volume)}
+      onTimeUpdate={e=>setPosition(Math.floor(e.currentTarget.currentTime))}>
+      {details?.subtitles.map(track=><track key={track.id} kind="subtitles" label={track.label} data-subtitle-id={track.id} src={mediaApi.subtitleUrl(fileId,track.id)} onLoad={applySubtitles}/>)}
+    </video>
+    <button className={styles.touch} aria-label="Mostrar controles de reprodução" onClick={tap}/>
+    <div className={styles.chrome} data-visible={show}>
+      <div className={styles.top}>
+        {onBack && <button aria-label="Voltar" onClick={onBack}><BackIcon/></button>}
+        <div className={styles.caption}><strong>{showName??title}</strong>{episodeLabel && <small>{episodeLabel}</small>}</div>
+        <CreateJamButton label="Jam" fileId={fileId} channelId={live?.channelId} position={()=>videoRef.current?.currentTime??0}/>
+        <button aria-label="Legendas" onClick={()=>setSettings(true)}>CC</button>
+        <button aria-label="Ajustes do vídeo" onClick={()=>setSettings(true)}><PlayerIcon name="settings"/></button>
       </div>
-      <details className={styles.subtitleSettings}>
-        <summary>Legendas e aparência</summary>
-        <div className={styles.controls}>
+      <div className={styles.center}>
+        {!live && onPrevious && <button aria-label="Episódio anterior" onClick={onPrevious}><PlayerIcon name="previous"/></button>}
+        {!live && <button aria-label="Voltar 10 segundos" onClick={()=>seek(-10)}>−10</button>}
+        <button className={styles.play} aria-label={paused?"Reproduzir":"Pausar"} onClick={toggle}><PlayerIcon size={28} name={paused?"play":"pause"}/></button>
+        {!live && <button aria-label="Avançar 10 segundos" onClick={()=>seek(10)}>+10</button>}
+        {!live && onNext && <button aria-label="Próximo episódio" onClick={onNext}><PlayerIcon name="next"/></button>}
+      </div>
+      <div className={styles.bottom}>
+        {!live && <input className={styles.seek} type="range" aria-label="Posição do vídeo" min={0} max={duration||1} value={Math.min(position,duration||1)} step=".1" disabled={!duration} onChange={e=>{videoRef.current!.currentTime=Number(e.target.value);}}/>}
+        <div className={styles.tools}>
+          {live ? <><b className={styles.live}>Ao vivo</b><button onClick={()=>{const v=videoRef.current!,c=liveRef.current!;if(Number.isFinite(v.duration))v.currentTime=Math.max(0,Math.min(v.duration-.1,c.position+(Date.now()-c.receivedAt)/1000));start();}}>Retomar ao vivo</button></> : <small>{formatDuration(position)} / {formatDuration(duration)}</small>}
+          {extraControls}
+          {pipAvailable && <button aria-label="Miniatura (PiP)" onClick={pip}><PlayerIcon name="pip"/></button>}
+          <button aria-label={playerWindow.expanded?"Sair do modo janela":"Tela cheia na janela"} title="Tela cheia na janela" aria-pressed={playerWindow.expanded} onClick={playerWindow.toggle}><PlayerIcon name="window"/></button>
+          <button aria-label="Tela cheia" onClick={fullscreen}><PlayerIcon name="fullscreen"/></button>
+        </div>
+      </div>
+    </div>
+    {feedback && <b className={styles.feedback} role="status">{feedback}</b>}
+    {(loading||buffering) && !error && <div className={styles.loading} role="status" aria-label="Carregando vídeo"><span className="spinner"/></div>}
+    {blocked && !error && <button className={styles.blocked} onClick={start}>Toque para assistir</button>}
+    {error && <div className={styles.error} role="alert"><p>{error}</p><button className="btn" onClick={()=>{setBuffering(false);setAttempt(v=>v+1);}}>Tentar de novo</button>{!live?.external&&<a className="btn" href={filesApi.downloadUrl(fileId)}>Baixar arquivo</a>}</div>}
+    {overlay}
+    {settings && <Sheet title="Legendas e aparência" onClose={()=>setSettings(false)}><div className={styles.settings}>
           <label>Legenda<select value={subtitle} onChange={(event) => setSubtitle(event.target.value)}>
             <option value="">Desativada</option>{details?.subtitles.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
           </select></label>
@@ -314,24 +438,13 @@ export function VideoPlayer({
           <input ref={subtitleInputRef} type="file" accept=".srt,.vtt" hidden onChange={(event) => {
             const file = event.target.files?.[0]; if (file) void uploadSubtitle(file); event.target.value = "";
           }} />
-          <label>Tamanho<select value={subtitleSize} onChange={(event) => setSubtitleSize(event.target.value)}>
-            <option value="16">Pequena</option><option value="22">Média</option><option value="30">Grande</option>
-          </select></label>
-          <label>Cor<select value={subtitleColor} onChange={(event) => setSubtitleColor(event.target.value)}>
-            <option value="#ffffff">Branco</option><option value="#ffff00">Amarelo</option><option value="#00ffff">Ciano</option>
-          </select></label>
-          <label>Atraso (s)<input type="number" min="-60" max="60" step="0.5" value={delayInput}
-            onChange={(event) => {
-              setDelayInput(event.target.value);
-              setDelay(Math.max(-60,Math.min(60,Number(event.target.value) || 0)));
-            }} onBlur={() => setDelayInput(String(delay))} /></label>
-        </div>
-      </details>
-      {loading && <p className={styles.message} role="status">Carregando vídeo…</p>}
-      {error && <div className={styles.message} role="status">
-        <span>{error}</span>
-        <button type="button" onClick={() => setAttempt((value) => value + 1)}>Reabrir vídeo</button>
-      </div>}
-    </div>
-  );
+      <fieldset><legend>Tamanho</legend>{[["16","Pequena"],["22","Média"],["30","Grande"]].map(([v,label])=><button key={v} className="chip" aria-pressed={subtitleSize===v} onClick={()=>setSubtitleSize(v)}>{label}</button>)}</fieldset>
+      <fieldset><legend>Cor</legend>{[["#ffffff","Branco"],["#ffff00","Amarelo"],["#00ffff","Ciano"]].map(([v,label])=><button key={v} aria-label={label} aria-pressed={subtitleColor===v} className="chip" onClick={()=>setSubtitleColor(v)}><i style={{background:v}}/>{label}</button>)}</fieldset>
+      <fieldset><legend>Atraso da legenda (s)</legend><button className="btn" onClick={()=>changeDelay(delay-.5)}>−0,5</button>
+      <input aria-label="Atraso em segundos" type="number" min="-60" max="60" step=".5" value={delayInput} onChange={e=>{setDelayInput(e.target.value);setDelay(Math.max(-60,Math.min(60,Number(e.target.value)||0)));}} onBlur={()=>setDelayInput(String(delay))}/>
+      <button className="btn" onClick={()=>changeDelay(delay+.5)}>+0,5</button></fieldset>
+      {!live && <fieldset><legend>Velocidade</legend>{["0.5","0.75","1","1.25","1.5","2"].map(v=><button className="chip" key={v} aria-pressed={speed===v} onClick={()=>setSpeed(v)}>{v.replace(".",",")}×</button>)}</fieldset>}
+      <label>Volume<input type="range" min="0" max="1" step=".05" value={volume} onChange={e=>{videoRef.current!.muted=false;videoRef.current!.volume=Number(e.target.value);}}/></label>
+    </div></Sheet>}
+  </div>;
 }

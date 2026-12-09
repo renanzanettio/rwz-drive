@@ -4,10 +4,15 @@ import { runMigrations, db } from "./db";
 import { deleteExpiredSessions } from "./services/session.service";
 import { sweepExpiredShares, deleteExpiredPublicSessions } from "./modules/shares/shares.service";
 import { recoverJams } from "./modules/jam/jam.service";
+import {resumeSeasons} from "./modules/cinema/seasons";
+import { recoverImports,sweepCinema } from "./modules/cinema/cinema.service";
 import { closeJamConnections } from "./modules/jam/jam.routes";
 
 runMigrations();
 recoverJams();
+recoverImports();
+resumeSeasons();
+sweepCinema();
 
 const server = app.listen(env.port, "127.0.0.1", () => {
   // eslint-disable-next-line no-console
@@ -19,6 +24,7 @@ const server = app.listen(env.port, "127.0.0.1", () => {
 // — o acesso em si já é bloqueado na hora, independente deste timer; ver
 // getEffectivePermissions em shares.service.ts).
 const cleanupInterval = setInterval(() => {
+  sweepCinema();
   const removed = deleteExpiredSessions();
   if (removed > 0) {
     // eslint-disable-next-line no-console

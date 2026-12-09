@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "@/components/Logo";
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -32,17 +33,17 @@ export default function LoginPage() {
     <div className={styles.authScreen}>
       <div className={styles.authCard}>
         <div className={styles.brand}>
-          <div className={styles.brandMark}>RWZ</div>
-          <span className={styles.brandName}>RWZ Drive</span>
+          <Logo size={52} />
+          <span className="wordmark auth-wordmark">rwz drive</span>
         </div>
 
         <h1 className={styles.title}>Entrar</h1>
         <p className={styles.subtitle}>Acesse seus arquivos.</p>
 
-        {error && <div className={styles.error}>{error}</div>}
+        {error && <div role="alert" className={styles.error}>{error}</div>}
 
         <form onSubmit={handleSubmit}>
-          <div className={styles.field}>
+          <div className="field">
             <label className={styles.label} htmlFor="username">
               Usuário
             </label>
@@ -57,7 +58,7 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className={styles.field}>
+          <div className="field">
             <label className={styles.label} htmlFor="password">
               Senha
             </label>
@@ -72,7 +73,7 @@ export default function LoginPage() {
             />
           </div>
 
-          <button type="submit" className={styles.submit} disabled={loading}>
+          <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
             {loading ? "Entrando..." : "Entrar"}
           </button>
         </form>

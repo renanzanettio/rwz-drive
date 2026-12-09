@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo, Mascot, Loading } from "@/components/Logo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "@/app/public.module.css";
 import driveStyles from "@/app/drive/drive.module.css";
@@ -167,7 +168,7 @@ export function PublicFolderView({ token }: { token: string }) {
       <div className={styles.shell}>
         <Brand />
         <div className={styles.card}>
-          <div className={styles.stateCard}>Carregando...</div>
+          <Loading label="Carregando compartilhamento"/>
         </div>
       </div>
     );
@@ -179,7 +180,7 @@ export function PublicFolderView({ token }: { token: string }) {
         <Brand />
         <div className={styles.card}>
           <div className={styles.stateCard}>
-            <p>{metaError ?? "Link indisponível."}</p>
+            <Mascot glyph="alert"/><p>{metaError ?? "Link indisponível."}</p>
           </div>
         </div>
       </div>
@@ -209,7 +210,7 @@ export function PublicFolderView({ token }: { token: string }) {
                 autoFocus
               />
               {unlockError && <div className={styles.gateError}>{unlockError}</div>}
-              <button type="submit" className={`${driveStyles.btn} ${driveStyles.btnPrimary}`} disabled={unlocking} style={{ width: "100%" }}>
+              <button type="submit" className="btn btn-primary" disabled={unlocking} style={{ width: "100%" }}>
                 Entrar
               </button>
             </form>
@@ -237,7 +238,7 @@ export function PublicFolderView({ token }: { token: string }) {
           </div>
           {permissions.allowDownload && (folders.length > 0 || files.length > 0) && (
             <a
-              className={driveStyles.btn}
+              className="btn"
               href={publicShareApi.downloadZipUrl(token, currentFolderId)}
               style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10 }}
             >
@@ -262,10 +263,10 @@ export function PublicFolderView({ token }: { token: string }) {
         )}
 
         <div className={styles.list}>
-          {isEmpty && <div className={styles.emptyList}>Esta pasta está vazia.</div>}
+          {isEmpty && <div className={styles.emptyList}><Mascot glyph="folder"/><p>Esta pasta está vazia.</p></div>}
 
           {folders.map((folder) => (
-            <div
+            <button type="button"
               key={folder.id}
               className={`${styles.row} ${styles.rowFolder}`}
               onClick={() => navigateTo(folder.id, folder.name)}
@@ -273,8 +274,8 @@ export function PublicFolderView({ token }: { token: string }) {
               <div className={styles.rowIcon}>
                 <FolderIcon size={18} />
               </div>
-              <div className={styles.rowName}>{folder.name}</div>
-            </div>
+              <span className={styles.rowName}>{folder.name}</span>
+            </button>
           ))}
 
           {files.map((file) => {
@@ -285,9 +286,6 @@ export function PublicFolderView({ token }: { token: string }) {
                 key={file.id}
                 className={styles.row}
                 style={previewable && permissions.allowView ? { cursor: "pointer" } : undefined}
-                onClick={() => {
-                  if (previewable && permissions.allowView) setPreview(file);
-                }}
               >
                 <div className={styles.rowIcon}>
                   {kind === "image" && permissions.allowView ? (
@@ -297,7 +295,7 @@ export function PublicFolderView({ token }: { token: string }) {
                     iconFor(file.mime_type)
                   )}
                 </div>
-                <div className={styles.rowName}>{file.original_name}</div>
+                {previewable && permissions.allowView ? <button type="button" className={styles.rowName} onClick={()=>setPreview(file)}>{file.original_name}</button> : <span className={styles.rowName}>{file.original_name}</span>}
                 <div className={styles.rowMeta}>{formatBytes(file.size)}</div>
                 {permissions.allowDownload && (
                   <a
@@ -332,10 +330,10 @@ export function PublicFolderView({ token }: { token: string }) {
             <UploadIcon size={22} />
             <p style={{ margin: "10px 0 0", fontSize: 13.5 }}>Arraste arquivos aqui</p>
             <div className={styles.uploadButtons}>
-              <button className={driveStyles.btn} onClick={() => fileInputRef.current?.click()}>
+              <button className="btn" onClick={() => fileInputRef.current?.click()}>
                 Selecionar arquivos
               </button>
-              <button className={driveStyles.btn} onClick={() => folderInputRef.current?.click()}>
+              <button className="btn" onClick={() => folderInputRef.current?.click()}>
                 Selecionar pasta
               </button>
             </div>
@@ -377,7 +375,7 @@ export function PublicFolderView({ token }: { token: string }) {
                     className={styles.uploadProgressFill}
                     style={{
                       width: `${Math.round(((uploadProgress.completed + uploadProgress.currentFilePct / 100) / uploadProgress.total) * 100)}%`,
-                      background: uploadProgress.retrying ? "#e5a84d" : undefined,
+                      background: uploadProgress.retrying ? "var(--warning)" : undefined,
                     }}
                   />
                 </div>
@@ -428,7 +426,7 @@ export function PublicFolderView({ token }: { token: string }) {
 function Brand() {
   return (
     <div className={styles.brand}>
-      RWZ <span>Drive</span>
+      <Logo size={48} title="rwz drive" /> <span className="wordmark">rwz drive</span>
     </div>
   );
 }

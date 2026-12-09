@@ -1,5 +1,11 @@
 "use client";
 
+import { TabBar, viewNames, type MainView } from "./TabBar";
+import { Sheet, ActionMenu, useMobile } from "./Sheet";
+import { writeDriveUrl, closeDriveLevel } from "@/lib/drive-history";
+import { getImpersonation } from "@/lib/impersonation";
+import { GridIcon, CloseIcon } from "./icons";
+import { Mascot, Logo } from "@/components/Logo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import styles from "@/app/drive/drive.module.css";
@@ -28,7 +34,7 @@ import {
   SearchIcon,
   PlusIcon,
   MenuDotsIcon,
-  HamburgerIcon,
+  HamburgerIcon, TvIcon, MusicIcon,
   DownloadIcon,
   TrashIcon,
   EditIcon,
@@ -58,7 +64,6 @@ interface CurrentUser {
 }
 
 type Crumb = { id: string | null; name: string };
-type MainView = "drive" | "shares" | "users" | "media" | "tv" | "storage" | "music";
 
 type PendingAction =
   | { type: "new-folder" }
@@ -77,11 +82,12 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
   const [breadcrumb, setBreadcrumb] = useState<Crumb[]>([{ id: null, name: "Meu Drive" }]);
   const currentFolderId = breadcrumb[breadcrumb.length - 1].id;
-  const [mainView, setMainView] = useState<MainView>("drive");
+  const [mainView, applyView] = useState<MainView>("drive");
   const [impersonating, setImpersonatingState] = useState<{ userId: string; username: string } | null>(null);
 
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
+  const [folderError,setFolderError]=useState("");
   const [loading, setLoading] = useState(true);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
 
@@ -91,7 +97,15 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const mobile = useMobile();
+  const [sheet, setSheet] = useState<"more"|"new"|"sort"|"upload"|null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"list"|"grid">("grid");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const folderRequest = useRef(0);
+  const press = useRef<{ x:number; y:number; timer:number } | null>(null);
+  const held = useRef(false);
+  const swipe = useRef<{x:number;y:number} | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [preview, setPreview] = useState<FileItem | null>(null);
   const [toast, setToast] = useState<{ message: string; danger?: boolean } | null>(null);
@@ -109,24 +123,118 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   const dragCounter = useRef(0);
   const searchRequestRef = useRef(0);
 
+  useEffect(() => {
+    function dismiss(event: Event) {
+      const target = event.target as Element;
+      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      if (event.type === "pointerdown" && target.closest("[data-drive-menu], .sheet")) return;
+      setOpenMenuId(null);
+      setNewMenuOpen(false);
+      setUserMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", dismiss);
+    };
+  }, []);
+
+  useEffect(() => {
+    let mode = matchMedia("(max-width:900px)").matches ? "list" : "grid";
+    try { mode = localStorage.getItem("rwz-view-mode") || mode; } catch {}
+    setViewMode(mode === "list" ? "list" : "grid");
+    return cancelPress;
+  }, []);
+  function toggleMode() {
+    const mode = viewMode === "list" ? "grid" : "list";
+    setViewMode(mode);
+    try { localStorage.setItem("rwz-view-mode", mode); } catch {}
+  }
+  function cancelPress() {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  }
+  function holdItem(kind:"folders"|"files", id:string) {
+    return {
+      onPointerDown: (event:React.PointerEvent) => {
+        held.current=false;
+        if (!mobile || selectionMode || event.button !== 0) return;
+        cancelPress();
+        press.current={x:event.clientX,y:event.clientY,timer:window.setTimeout(() => {
+          held.current=true;
+          setSelectionMode(true);
+          setSelection({files:[],folders:[],[kind]:[id]});
+        },500)};
+      },
+      onPointerMove: (event:React.PointerEvent) => {
+        if (press.current && Math.hypot(event.clientX-press.current.x,event.clientY-press.current.y)>8) cancelPress();
+      },
+      onPointerUp:cancelPress, onPointerCancel:cancelPress, onPointerLeave:cancelPress,
+      onContextMenu:(e:React.MouseEvent) => { if(mobile) e.preventDefault(); }
+    };
+  }
+  function setMainView(view:MainView) {
+    writeDriveUrl({v:view,f:view==="drive"?currentFolderId:null,p:null,t:null,e:null,s:null,filter:null});
+    if(view===mainView && view==="media")window.dispatchEvent(new Event("rwz-media-location"));
+    applyView(view);setPreview(null);setSheet(null);setSearchOpen(false);setUserMenuOpen(false);
+  }
+  useEffect(() => {
+    let active = true;
+    async function restore() {
+      const href = location.href;
+      const params = new URL(href).searchParams;
+      const value = params.get("v");
+      const view = value && Object.prototype.hasOwnProperty.call(viewNames,value) && (value!=="users" || user.role==="admin") ? value as MainView : "drive";
+      applyView(view);setSheet(null);setOpenMenuId(null);setNewMenuOpen(false);setUserMenuOpen(false);setSearchOpen(false);
+      setSearchQuery("");setSearchResults(null);setPreview(null);
+      const owner = getImpersonation();
+      setImpersonatingState(owner);
+      const root = { id:null,name:owner ? "Drive de "+owner.username : "Meu Drive" };
+      if (view !== "drive") {
+        if(view !== "media") writeDriveUrl({v:view,f:null,p:null,t:null,s:null,e:null,filter:null},true);
+        return;
+      }
+      let folder = params.get("f");
+      let trail:Crumb[] = [root];
+      try { if(folder) trail=trail.concat((await foldersApi.breadcrumb(folder)).breadcrumb); } catch { folder=null; }
+      if (!active || href !== location.href) return;
+      setBreadcrumb(trail);
+      const id=params.get("p");
+      let file:FileItem|undefined;
+      if(id) {
+        try { file=(await filesApi.list(folder)).files.find(item=>item.id===id && ["video","image"].includes(fileKind(item.mime_type))); } catch {}
+        if(!active || href!==location.href) return;
+        setPreview(file??null);
+      }
+      writeDriveUrl({v:view,f:folder,p:file?.id??null},true);
+    }
+    void restore();
+    window.addEventListener("popstate",restore);
+    return () => {active=false;window.removeEventListener("popstate",restore);};
+  }, [user.role]);
+
   function notify(message: string, danger = false) {
     setToast({ message, danger });
     setTimeout(() => setToast(null), 3500);
   }
 
   const loadFolder = useCallback(async (folderId: string | null) => {
+    const id=++folderRequest.current;
+    setFolderError("");
     setLoading(true);
     try {
       const [foldersRes, filesRes] = await Promise.all([
         foldersApi.list(folderId),
         filesApi.list(folderId),
       ]);
+      if(id !== folderRequest.current) return;
       setFolders(foldersRes.folders);
       setFiles(filesRes.files);
     } catch (err) {
-      notify(err instanceof ApiError ? err.message : "Não foi possível carregar a pasta.", true);
+      if(id===folderRequest.current) setFolderError(err instanceof ApiError?err.message:"Não foi possível carregar a pasta.");
     } finally {
-      setLoading(false);
+      if(id === folderRequest.current) setLoading(false);
     }
   }, []);
 
@@ -139,7 +247,6 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   }, []);
 
   useEffect(() => {
-    if (searchResults) return;
     loadFolder(currentFolderId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFolderId]);
@@ -152,7 +259,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   function viewAsUser(userId: string, username: string) {
     setImpersonation(userId, username);
     setImpersonatingState({ userId, username });
-    setMainView("drive");
+    applyView("drive");writeDriveUrl({v:"drive", f:null, p:null,t:null,s:null,e:null});
     setBreadcrumb([{ id: null, name: `Drive de ${username}` }]);
     setSearchResults(null);
     setSearchQuery("");
@@ -162,6 +269,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
   function stopImpersonating() {
     clearImpersonation();
+    applyView("drive");setSheet(null);writeDriveUrl({v:"drive",f:null,p:null,t:null,s:null,e:null});
     setImpersonatingState(null);
     setBreadcrumb([{ id: null, name: "Meu Drive" }]);
     setSearchResults(null);
@@ -171,9 +279,10 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   }
 
   function navigateTo(folderId: string | null, name: string) {
+    if(searchResults && folderId){void openMediaFolder(folderId);return;}
     setSearchResults(null);
     setSearchQuery("");
-    setSidebarOpen(false);
+    writeDriveUrl({v:"drive",f:folderId,p:null});
     if (folderId === null) {
       setBreadcrumb([{ id: null, name: "Meu Drive" }]);
       return;
@@ -184,6 +293,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   function navigateToCrumb(index: number) {
     setSearchResults(null);
     setSearchQuery("");
+    writeDriveUrl({v:"drive",f:breadcrumb[index].id,p:null});
     setBreadcrumb((trail) => trail.slice(0, index + 1));
   }
 
@@ -212,7 +322,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   }, [currentFolderId, mainView]);
 
   function toggleSelection(kind: "files" | "folders", id: string) {
-    setSelection((previous) => ({
+    setSelection((previous) => !previous[kind].includes(id) && previous.files.length+previous.folders.length>=1000 ? previous : ({
       ...previous,
       [kind]: previous[kind].includes(id) ? previous[kind].filter((item) => item !== id) : [...previous[kind], id],
     }));
@@ -236,7 +346,6 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
   function openTV() {
     setMainView("tv");
-    setSidebarOpen(false);
     setSearchQuery("");
     setSearchResults(null);
   }
@@ -262,7 +371,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
     } catch (err) {
       notify(err instanceof ApiError ? err.message : "Falha no upload.", true);
     } finally {
-      setUploadProgress(null);
+      setUploadProgress(null);setSheet(previous=>previous==="upload"?null:previous);
     }
   }
 
@@ -398,6 +507,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
     }
     const kind = fileKind(file.mime_type);
     if (kind === "image" || kind === "video") {
+      writeDriveUrl({v:"drive",f:file.folder_id,p:file.id});
       setPreview(file);
     } else {
       window.location.href = filesApi.downloadUrl(file.id);
@@ -416,8 +526,15 @@ export function DriveApp({ user }: { user: CurrentUser }) {
     setSearchResults((previous) => previous && { ...previous, files: update(previous.files) });
   }
 
+  const previewDialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    if(!preview)return;
+    const dialog=previewDialog.current!;
+    dialog.showModal();
+    return ()=>dialog.close();
+  },[preview?.id]);
   function closePreview() {
-    setPreview(null);
+    closeDriveLevel("p", () => { setPreview(null);writeDriveUrl({p:null},true); });
   }
 
   async function openMediaFolder(folderId: string) {
@@ -427,7 +544,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
         ...trail.map((folder) => ({ id: folder.id, name: folder.name }))]);
       setSearchQuery("");
       setSearchResults(null);
-      setMainView("drive");
+      applyView("drive");writeDriveUrl({v:"drive",f:folderId,p:null,s:null,t:null,e:null,filter:null});
       await loadFolder(folderId);
     } catch (err) {
       notify(err instanceof ApiError ? err.message : "Não foi possível abrir a pasta.", true);
@@ -435,7 +552,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   }
 
   const usagePct = usage ? Math.min(100, Math.round((usage.usedBytes / usage.quotaBytes) * 100)) : 0;
-  const usageLevel = usagePct >= 95 ? styles.btnDanger : usagePct >= 80 ? "warn" : "";
+
 
   const showingSearch = searchResults !== null;
   const collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
@@ -446,22 +563,18 @@ export function DriveApp({ user }: { user: CurrentUser }) {
     (sortOrder === "size" ? b.size-a.size : sortOrder === "date" ? b.updated_at.localeCompare(a.updated_at) : 0)
     || collator.compare(a.original_name,b.original_name));
   const selectedCount = selection.files.length + selection.folders.length;
-  const isEmpty = !loading && visibleFolders.length === 0 && visibleFiles.length === 0;
+  const isEmpty = !folderError && !loading && visibleFolders.length === 0 && visibleFiles.length === 0;
 
   return (
     <MusicProvider key={impersonating?.userId??user.id} scope={impersonating?.userId??user.id}>
     <div className={styles.shell}>
-      <div
-        className={`${styles.sidebarBackdrop} ${sidebarOpen ? styles.sidebarBackdropOpen : ""}`}
-        onClick={() => setSidebarOpen(false)}
-      />
-      <aside className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ""}`}>
+      <aside className={styles.sidebar}>
         <div className={styles.brand}>
-          <div className={styles.brandMark}>RWZ</div>
-          <span className={styles.brandName}>RWZ Drive</span>
+          <Logo size={52} />
+          <span className="wordmark">rwz drive</span>
         </div>
 
-        <div style={{ position: "relative" }}>
+        <div data-drive-menu style={{ position: "relative" }}>
           <button className={styles.newButton} onClick={() => {
             if (mainView !== "drive") {
               setSearchQuery("");
@@ -475,7 +588,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             Novo
           </button>
           {newMenuOpen && (
-            <div className={styles.newMenu} onMouseLeave={() => setNewMenuOpen(false)}>
+            <div className={styles.newMenu}>
               <button
                 className={styles.newMenuItem}
                 onClick={() => {
@@ -512,7 +625,6 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             className={`${styles.navItem} ${mainView === "drive" ? styles.navItemActive : ""}`}
             onClick={() => {
               setMainView("drive");
-              setSidebarOpen(false);
               setSearchQuery("");
               setSearchResults(null);
               void loadFolder(currentFolderId);
@@ -524,21 +636,20 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             className={`${styles.navItem} ${mainView === "media" ? styles.navItemActive : ""}`}
             onClick={() => {
               setMainView("media");
-              setSidebarOpen(false);
               setSearchQuery("");
               setSearchResults(null);
             }}
           >
-            <VideoIcon size={16} /> Séries e filmes
+            <VideoIcon size={16} /> Assistir
           </button>
           <button className={`${styles.navItem} ${mainView === "tv" ? styles.navItemActive : ""}`} onClick={openTV}>
-            <VideoIcon size={16} /> Modo TV
+            <TvIcon size={16} /> Modo TV
           </button>
-          <button className={`${styles.navItem} ${mainView === "music" ? styles.navItemActive : ""}`} onClick={()=>{setMainView("music");setSearchQuery("");setSearchResults(null);setSidebarOpen(false);}}>
-            <span aria-hidden="true">♫</span> Músicas
+          <button className={`${styles.navItem} ${mainView === "music" ? styles.navItemActive : ""}`} onClick={()=>{setMainView("music");setSearchQuery("");setSearchResults(null);}}>
+            <MusicIcon size={16} /> Músicas
           </button>
           <button className={`${styles.navItem} ${mainView === "storage" ? styles.navItemActive : ""}`}
-            onClick={() => { setMainView("storage"); setSidebarOpen(false); }}>
+            onClick={() => { setMainView("storage"); }}>
             <FolderIcon size={16} /> Espaço por pasta
           </button>
           <button
@@ -550,7 +661,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
           {user.role === "admin" && (
             <button
               className={`${styles.navItem} ${mainView === "users" ? styles.navItemActive : ""}`}
-              onClick={() => setMainView("users")}
+              onClick={() => { setMainView("users"); }}
             >
               <UsersIcon size={16} /> Usuários
             </button>
@@ -562,7 +673,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             <div>
               Vendo como <strong>{impersonating.username}</strong>
             </div>
-            <button className={styles.btn} onClick={stopImpersonating}>
+            <button className="btn" onClick={stopImpersonating}>
               Voltar ao meu Drive
             </button>
           </div>
@@ -576,7 +687,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                 className={styles.storageBarFill}
                 style={{
                   width: `${usagePct}%`,
-                  background: usagePct >= 95 ? "var(--danger)" : usagePct >= 80 ? "#e5a84d" : undefined,
+                  background: usagePct >= 95 ? "var(--danger)" : usagePct >= 80 ? "var(--warning)" : undefined,
                 }}
               />
             </div>
@@ -589,28 +700,27 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
       <div className={styles.main}>
         <div className={styles.topbar}>
-          <button className={styles.hamburger} onClick={() => setSidebarOpen((v) => !v)}>
-            <HamburgerIcon size={18} />
-          </button>
-
-          <div className={styles.searchWrap}>
+          <strong className="mobile-only mobile-title">{viewNames[mainView]}</strong><div id="view-actions" className="mobile-only"/>
+          {(mainView==="drive"||mainView==="music"||mainView==="media") && <button className="mobile-only btn-icon" aria-label="Buscar" onClick={() => {setSearchOpen(true);requestAnimationFrame(()=>searchInput.current?.focus());}}><SearchIcon/></button>}
+          <div className={styles.searchWrap} data-open={searchOpen}>
+            {searchOpen && <button className="btn-icon" aria-label="Fechar busca" onClick={()=>{setSearchOpen(false);void handleSearch("");}}><CloseIcon/></button>}
             <span className={styles.searchIcon}>
               <SearchIcon size={16} />
             </span>
             <input
-              className={styles.searchInput}
+              ref={searchInput} onKeyDown={e=>{if(e.key==="Escape"){setSearchOpen(false);void handleSearch("");}}} aria-label="Buscar" className={styles.searchInput}
               placeholder={mainView === "media" ? "Buscar séries, filmes e episódios..." : mainView === "music" ? "Buscar músicas, artistas e álbuns..." : "Buscar arquivos e pastas..."}
               value={searchQuery}
               onChange={(e) => handleSearch(e.target.value)}
             />
           </div>
 
-          <div className={styles.userMenu}>
-            <button className={styles.userAvatar} onClick={() => setUserMenuOpen((v) => !v)}>
+          <div data-drive-menu className={styles.userMenu}>
+            <button aria-label="Menu da conta" aria-expanded={userMenuOpen} className={styles.userAvatar} onClick={() => setUserMenuOpen((v) => !v)}>
               {user.username.slice(0, 2).toUpperCase()}
             </button>
             {userMenuOpen && (
-              <div className={styles.userDropdown} onMouseLeave={() => setUserMenuOpen(false)}>
+              <div className={styles.userDropdown}>
                 <div className={styles.userDropdownName}>{user.username}</div>
                 <button className={styles.dropdownItem} onClick={handleLogout}>
                   Sair
@@ -683,25 +793,32 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
           {showingSearch && <h1 className={styles.sectionTitle}>Resultados para "{searchQuery}"</h1>}
 
+          {mobile && <div className="drive-tools">
+            {selectionMode ? <><strong>{selectedCount} selecionados</strong><button className="btn" disabled={visibleFiles.length+visibleFolders.length>1000} onClick={()=>setSelection({files:visibleFiles.map(f=>f.id),folders:visibleFolders.map(f=>f.id)})}>Selecionar tudo</button><button className="btn" onClick={()=>{setSelectionMode(false);setSelection({files:[],folders:[]});}}>Concluir</button>
+            <div className="batch-bar"><button className="btn" disabled={!selectedCount||batchBusy} onClick={()=>setBatchModal("move")}>Mover</button><button className="btn btn-danger" disabled={!selectedCount||batchBusy} onClick={()=>setBatchModal("trash")}>Excluir</button></div></>
+            : <><button className="btn" onClick={()=>setSheet("sort")}>Ordenar</button><button className="btn-icon" aria-label={viewMode==="list"?"Mostrar grade":"Mostrar lista"} onClick={toggleMode}>{viewMode==="list"?<GridIcon/>:<HamburgerIcon/>}</button><button className="btn" onClick={()=>setSelectionMode(true)}>Selecionar</button></>}
+          </div>}
           <div className={styles.fileToolbar}>
+            <button className="btn" onClick={toggleMode}>{viewMode==="list"?"Mostrar grade":"Mostrar lista"}</button>
             <label>Ordenar<select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
               <option value="name">Nome (A–Z)</option><option value="date">Atualizados recentemente</option>
               <option value="size">Maior tamanho</option></select></label>
-            <button type="button" className={styles.btn} onClick={() => {
+            <button type="button" className="btn" onClick={() => {
               setSelectionMode(!selectionMode); setSelection({ files: [], folders: [] });
             }}>{selectionMode ? "Concluir seleção" : "Selecionar itens"}</button>
             {selectionMode && <>
-              <button type="button" className={styles.btn} disabled={visibleFiles.length+visibleFolders.length > 1000}
+              <button type="button" className="btn" disabled={visibleFiles.length+visibleFolders.length > 1000}
                 onClick={() => setSelection({ files: visibleFiles.map((file) => file.id), folders: visibleFolders.map((folder) => folder.id) })}>Selecionar todos</button>
               <span>{selectedCount} selecionados</span>
-              <button type="button" className={styles.btn} disabled={!selectedCount || batchBusy} onClick={() => setBatchModal("move")}>Mover selecionados</button>
-              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!selectedCount || batchBusy} onClick={() => setBatchModal("trash")}>Excluir selecionados</button>
+              <button type="button" className="btn" disabled={!selectedCount || batchBusy} onClick={() => setBatchModal("move")}>Mover selecionados</button>
+              <button type="button" className="btn btn-danger" disabled={!selectedCount || batchBusy} onClick={() => setBatchModal("trash")}>Excluir selecionados</button>
             </>}
           </div>
 
+          {folderError && !showingSearch && <div className={styles.emptyState} role="alert"><Mascot glyph="alert"/><p>{folderError}</p><button className="btn" onClick={()=>void loadFolder(currentFolderId)}>Tentar de novo</button></div>}
           {isEmpty && (
             <div className={styles.emptyState}>
-              <FolderIcon size={40} />
+              <Mascot glyph={showingSearch?"search":"folder"} size={80} />
               <div className={styles.emptyStateTitle} style={{ marginTop: 14 }}>
                 {showingSearch ? "Nada encontrado" : "Esta pasta está vazia"}
               </div>
@@ -709,13 +826,14 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             </div>
           )}
 
-          {!isEmpty && (
-            <div className={styles.grid}>
+          {loading && !showingSearch && <div className="drive-skeleton" aria-label="Carregando arquivos" role="status">{[0,1,2,3].map(i=><div key={i} className="skeleton">{i===0 && <div className="loading-state"><Mascot size={48}/></div>}</div>)}</div>}
+          {!isEmpty && ((!loading && !folderError) || showingSearch) && (
+            <div className={styles.grid} data-mode={viewMode}>
               {visibleFolders.map((folder) => (
                 <div
                   key={folder.id}
                   className={`${styles.card} ${selection.folders.includes(folder.id) ? styles.cardSelected : ""}`}
-                  onClick={() => selectionMode ? toggleSelection("folders",folder.id) : navigateTo(folder.id, folder.name)}
+                  
                 >
                   {selectionMode && <input type="checkbox" className={styles.itemCheckbox}
                     aria-label={"Selecionar pasta " + folder.name} checked={selection.folders.includes(folder.id)}
@@ -723,12 +841,13 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                   <div className={styles.cardIcon} style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
                     <FolderIcon size={20} />
                   </div>
-                  <div className={styles.cardName}>{folder.name}</div>
-                  <div className={styles.cardMeta}>{folder.size_bytes === undefined ? "Pasta" : formatBytes(folder.size_bytes) + " · " + folder.file_count + (folder.file_count === 1 ? " arquivo" : " arquivos")}</div>
+                  <button type="button" className={styles.cardTarget} aria-label={folder.name} {...holdItem("folders",folder.id)} onClick={()=>{if(held.current){held.current=false;return;} selectionMode ? toggleSelection("folders",folder.id) : navigateTo(folder.id, folder.name);}}/>
+                  <span className={styles.cardName} aria-hidden="true">{folder.name}</span>
+                  <div className={styles.cardMeta}>{folder.size_bytes === undefined ? "Pasta" : formatBytes(folder.size_bytes) + " · " + folder.file_count + (folder.file_count === 1 ? " arquivo" : " arquivos")} · {formatDate(folder.updated_at)}</div>
 
-                  <div className={styles.cardActions}>
+                  <div data-drive-menu className={styles.cardActions}>
                     <button
-                      className={styles.cardMenuBtn}
+                      aria-label={"Ações de "+folder.name} aria-expanded={openMenuId === folder.id} className={styles.cardMenuBtn}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenMenuId(openMenuId === folder.id ? null : folder.id);
@@ -737,7 +856,17 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                       <MenuDotsIcon size={14} />
                     </button>
                     {openMenuId === folder.id && (
-                      <div className={styles.dropdown} onMouseLeave={() => setOpenMenuId(null)}>
+                      <ActionMenu title={folder.name} onClose={()=>setOpenMenuId(null)}>
+                        <button
+                          className={styles.dropdownItem}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuId(null);
+                            window.location.href = foldersApi.downloadZipUrl(folder.id);
+                          }}
+                        >
+                          <DownloadIcon size={14} /> Baixar (.zip)
+                        </button>
                         <button
                           className={styles.dropdownItem}
                           onClick={(e) => {
@@ -769,17 +898,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                           <ShareIcon size={14} /> Compartilhar
                         </button>
                         <button
-                          className={styles.dropdownItem}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuId(null);
-                            window.location.href = foldersApi.downloadZipUrl(folder.id);
-                          }}
-                        >
-                          <DownloadIcon size={14} /> Baixar (.zip)
-                        </button>
-                        <button
-                          className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
+                          className={`${styles.dropdownItem} btn-danger`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setOpenMenuId(null);
@@ -788,7 +907,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                         >
                           <TrashIcon size={14} /> Excluir
                         </button>
-                      </div>
+                      </ActionMenu>
                     )}
                   </div>
                 </div>
@@ -796,21 +915,22 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
               {visibleFiles.map((file) => (
                 <div key={file.id} className={`${styles.card} ${selection.files.includes(file.id) ? styles.cardSelected : ""}`}
-                  onClick={() => selectionMode ? toggleSelection("files",file.id) : openFile(file)}>
+                  >
                   {selectionMode && <input type="checkbox" className={styles.itemCheckbox}
                     aria-label={"Selecionar arquivo " + file.original_name} checked={selection.files.includes(file.id)}
                     onClick={(event) => event.stopPropagation()} onChange={() => toggleSelection("files",file.id)} />}
                   {fileKind(file.mime_type) === "image" ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={filesApi.streamUrl(file.id)} alt={file.original_name} className={styles.cardThumb} />
+                    <img src={filesApi.streamUrl(file.id)} alt={file.original_name} loading="lazy" decoding="async" className={styles.cardThumb} />
                   ) : (
-                    <div className={styles.cardIcon} style={{ background: "var(--bg-hover)", color: "var(--text-dim)" }}>
+                    <div className={styles.cardIcon} style={{ background: "var(--surface-2)", color: "var(--text-dim)" }}>
                       {iconFor(file.mime_type)}
                     </div>
                   )}
-                  <div className={styles.cardName}>{file.original_name}</div>
+                  <button type="button" className={styles.cardTarget} aria-label={file.original_name} {...holdItem("files",file.id)} onClick={()=>{if(held.current){held.current=false;return;} selectionMode ? toggleSelection("files",file.id) : openFile(file);}}/>
+                  <span className={styles.cardName} aria-hidden="true">{file.original_name}</span>
                   <div className={styles.cardMeta}>
-                    {formatBytes(file.size)}
+                    {formatBytes(file.size)} · {formatDate(file.updated_at)}
                     {file.watch_completed_at && " · Assistido"}
                     {fileKind(file.mime_type) === "video" &&
                       !!file.watch_position_seconds &&
@@ -832,9 +952,9 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                       </div>
                     )}
 
-                  <div className={styles.cardActions}>
+                  <div data-drive-menu className={styles.cardActions}>
                     <button
-                      className={styles.cardMenuBtn}
+                      aria-label={"Ações de "+file.original_name} aria-expanded={openMenuId === file.id} className={styles.cardMenuBtn}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenMenuId(openMenuId === file.id ? null : file.id);
@@ -843,7 +963,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                       <MenuDotsIcon size={14} />
                     </button>
                     {openMenuId === file.id && (
-                      <div className={styles.dropdown} onMouseLeave={() => setOpenMenuId(null)}>
+                      <ActionMenu title={file.original_name} onClose={()=>setOpenMenuId(null)}>
                         <button
                           className={styles.dropdownItem}
                           onClick={(e) => {
@@ -885,7 +1005,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                           <ShareIcon size={14} /> Compartilhar
                         </button>
                         <button
-                          className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
+                          className={`${styles.dropdownItem} btn-danger`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setOpenMenuId(null);
@@ -894,7 +1014,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
                         >
                           <TrashIcon size={14} /> Excluir
                         </button>
-                      </div>
+                      </ActionMenu>
                     )}
                   </div>
                 </div>
@@ -997,36 +1117,49 @@ export function DriveApp({ user }: { user: CurrentUser }) {
 
       {/* ---------- Preview ---------- */}
       {preview && (
-        <div className={styles.previewOverlay} onClick={closePreview}>
-          <button className={styles.previewClose} onClick={closePreview}>
-            ✕
+        <dialog ref={previewDialog} onCancel={e=>{e.preventDefault();closePreview();}} aria-modal="true" aria-label={preview.original_name} className={styles.previewOverlay} onClick={closePreview}>
+          <button aria-label="Fechar prévia" className={styles.previewClose} onClick={e=>{e.stopPropagation();closePreview();}}>
+            <CloseIcon/>
           </button>
           <div onClick={(e) => e.stopPropagation()}>
             {fileKind(preview.mime_type) === "image" ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={filesApi.streamUrl(preview.id)} alt={preview.original_name} className={styles.previewImg} />
+              <img onTouchStart={e=>{swipe.current={x:e.touches[0].clientX,y:e.touches[0].clientY};}} onTouchEnd={e=>{const point=e.changedTouches[0];if(swipe.current && point.clientY-swipe.current.y>60 && Math.abs(point.clientX-swipe.current.x)<point.clientY-swipe.current.y) closePreview();swipe.current=null;}} src={filesApi.streamUrl(preview.id)} alt={preview.original_name} className={styles.previewImg} />
             ) : (
               <VideoPlayer
                 key={preview.id}
                 fileId={preview.id}
                 title={preview.original_name}
                 className={styles.previewVideo}
-                onProgress={updateWatchProgress}
+                onProgress={updateWatchProgress} onBack={closePreview}
               />
             )}
           </div>
           <div className={styles.previewCaption}>
             {preview.original_name} · {formatBytes(preview.size)} · {formatDate(preview.created_at)}
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* ---------- Toast & upload progress ---------- */}
       {toast && <Toast message={toast.message} variant={toast.danger ? "danger" : "default"} />}
 
-      {uploadProgress && (
-        <div className={styles.uploadProgress}>
-          <div className={styles.uploadProgressTitle}>
+      {mobile && <TabBar view={mainView} more={sheet==="more"} onMore={()=>setSheet("more")} navigate={view=>{setMainView(view);setSearchQuery("");setSearchResults(null);}}/>}
+      {mobile && mainView==="drive" && !selectionMode && <button className="drive-fab" aria-label="Novo" onClick={()=>setSheet("new")}><PlusIcon size={26}/></button>}
+      {sheet==="more" && <Sheet title="Mais" onClose={()=>setSheet(null)}><div className="sheet-menu">
+        {(["storage","shares",...(user.role==="admin"?["users" as const]:[])] as const).map(v=><button key={v} onClick={()=>setMainView(v)}>{viewNames[v]}</button>)}
+        {impersonating && <p>Vendo como {impersonating.username} <button className="btn" onClick={stopImpersonating}>Voltar ao meu Drive</button></p>}
+        {usage && <p>Armazenamento · {formatBytes(usage.usedBytes)} de {formatBytes(usage.quotaBytes)}<progress value={usagePct} max={100}/></p>}
+        <button onClick={handleLogout}>Sair</button></div></Sheet>}
+      {sheet==="new" && <Sheet title="Novo" onClose={()=>setSheet(null)}><div className="sheet-menu">
+        <button onClick={()=>{setSheet(null);setPendingAction({type:"new-folder"});}}><FolderIcon/>Nova pasta</button>
+        <button onClick={()=>{fileInputRef.current?.click();setSheet(null);}}><FileIcon/>Enviar arquivos</button>
+        <button onClick={()=>{folderInputRef.current?.click();setSheet(null);}}><UploadIcon/>Enviar pasta</button></div></Sheet>}
+      {sheet==="sort" && <Sheet title="Ordenar" onClose={()=>setSheet(null)}><div className="sheet-menu">{[["name","Nome"],["date","Atualizados recentemente"],["size","Maior tamanho"]].map(([value,label])=><button key={value} aria-pressed={sortOrder===value} onClick={()=>{setSortOrder(value);setSheet(null);}}>{label}</button>)}</div></Sheet>}
+      {uploadProgress && <button className="upload-pill btn" onClick={()=>setSheet("upload")}>{uploadProgress.retrying?"Tentando de novo":"Enviando"} {Math.min(uploadProgress.total,uploadProgress.completed+1)}/{uploadProgress.total} · {Math.round((uploadProgress.completed+uploadProgress.currentFilePct/100)/uploadProgress.total*100)}%</button>}
+      {sheet==="upload" && uploadProgress && (
+        <Sheet title="Envio de arquivos" onClose={()=>setSheet(null)}>
+        <div className={styles.uploadProgressTitle}>
             {uploadProgress.retrying
               ? `Conexão instável, tentando de novo: ${uploadProgress.currentFile}`
               : uploadProgress.currentFile
@@ -1038,11 +1171,11 @@ export function DriveApp({ user }: { user: CurrentUser }) {
               className={styles.storageBarFill}
               style={{
                 width: `${Math.round(((uploadProgress.completed + uploadProgress.currentFilePct / 100) / uploadProgress.total) * 100)}%`,
-                background: uploadProgress.retrying ? "#e5a84d" : undefined,
+                background: uploadProgress.retrying ? "var(--warning)" : undefined,
               }}
             />
           </div>
-        </div>
+        </Sheet>
       )}
     </div>
     </MusicProvider>

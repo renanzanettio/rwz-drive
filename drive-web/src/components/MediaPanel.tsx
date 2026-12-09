@@ -2,11 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiError, filesApi, mediaApi, type MediaCatalog, type MediaEpisode, type MediaTitle, type WatchProgress } from "@/lib/api-client";
+import { writeDriveUrl, closeDriveLevel } from "@/lib/drive-history";
 import { formatDuration } from "@/lib/format";
-import { FolderIcon, VideoIcon } from "./icons";
+import Link from "next/link";
+import { Sheet, ActionMenu, PanelHeader } from "./Sheet";
+import { Mascot, Loading } from "./Logo";
+import { FolderIcon, MenuDotsIcon, CheckIcon, StarIcon } from "./icons";
 import { DrivePicker } from "./DrivePicker";
 import { MediaEditor } from "./MediaEditor";
 import dialogs from "./MediaDialogs.module.css";
+import { usePlayerWindow } from "./usePlayerWindow";
 import { VideoPlayer } from "./VideoPlayer";
 import { CreateJamButton, MyJamsButton } from "./JamActions";
 import styles from "./MediaPanel.module.css";
@@ -19,11 +24,28 @@ function PlayIcon() {
   return <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="m8 5 12 7-12 7z" /></svg>;
 }
 
+function CoverFallback({ name }: {name:string}) {
+  const hue=Array.from(name).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%360;
+  return <div className={styles.coverFallback} style={{backgroundColor:"hsl("+hue+" 35% 22%)"}} aria-hidden="true"><b>{Array.from(name)[0]}</b><Mascot size={44}/></div>;
+}
+
+function episodeCode(title:MediaTitle, episode:MediaEpisode) {
+  if(title.kind==="movie") return "";
+  const s=title.seasons.findIndex(season=>season.episodes.some(e=>e.id===episode.id));
+  return s<0?"":"T"+(s+1)+" E"+(title.seasons[s].episodes.findIndex(e=>e.id===episode.id)+1);
+}
+
+function Carousel({ title, wide=false, children }: {title:string;wide?:boolean;children:React.ReactNode}) {
+  const rail=useRef<HTMLDivElement>(null);
+  return <section className={styles.section}><div className={styles.sectionHeading}><h2>{title}</h2>
+    <div className={styles.arrows}>{[-1,1].map(dir=><button key={dir} className="btn-icon" aria-label={(dir<0?"Voltar em ":"Avançar em ")+title} onClick={()=>rail.current?.scrollBy({left:dir*rail.current.clientWidth,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}>{dir<0?"‹":"›"}</button>)}</div></div>
+    <div ref={rail} className={styles.rail} data-wide={wide}>{children}</div></section>;
+}
 function artwork(title: MediaTitle) {
   return title.cover_file_id
     // eslint-disable-next-line @next/next/no-img-element
     ? <img src={filesApi.streamUrl(title.cover_file_id)} alt="" loading="lazy" />
-    : <div className={styles.fallback} aria-hidden="true"><VideoIcon size={47} /><span>RWZ DRIVE</span></div>;
+    : <CoverFallback name={title.name}/>;
 }
 
 function progressLabel(episode: MediaEpisode) {
@@ -37,6 +59,26 @@ function ProgressBar({ episode }: { episode: MediaEpisode }) {
   return <progress className={styles.progress} value={episode.watch_position_seconds}
     max={episode.watch_duration_seconds} aria-label="Progresso do vídeo" />;
 }
+
+function TitleCard({ title, selectTitle }: { title: MediaTitle; selectTitle: (title: MediaTitle) => void }) {
+  const items = episodesOf(title);
+  const watched = items.filter((episode) => episode.watch_completed_at).length;
+  const inProgress=items.find(e=>e.watch_position_seconds && !e.watch_completed_at);
+  return <button type="button" className={styles.titleCard} onClick={() => selectTitle(title)}>
+    <div className={styles.poster} data-tone={title.kind}>
+      {artwork(title)}
+      {inProgress && <ProgressBar episode={inProgress}/>}
+      {title.watchlist && <span className={styles.watchlistBadge}><StarIcon size={16}/></span>}
+      {watched === items.length && <span className={styles.finishedBadge}><CheckIcon size={13}/> Assistido</span>}
+    </div>
+    <strong>{title.name}</strong>
+    <span className={styles.cardMeta}>{title.kind === "series"
+      ? countLabel(title.seasons.length, "temporada", "temporadas") + " · " + watched + "/" + items.length + " assistidos"
+      : progressLabel(items[0])}</span>
+
+  </button>;
+}
+
 
 export function MediaPanel({
   query,
@@ -53,9 +95,13 @@ export function MediaPanel({
   const [filter, setFilter] = useState<"all" | "series" | "movie">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [seasonId, setSeasonId] = useState<string | null>(null);
+  const playerFrame = useRef<HTMLDivElement>(null);
+  const windowMode = usePlayerWindow(playerFrame);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [menu,setMenu]=useState<"home"|"title"|"organize"|"seasons"|null>(null);
+  const [expanded,setExpanded]=useState(false);
   const [editing, setEditing] = useState(false);
   const [sourcePicker, setSourcePicker] = useState(false);
   const [sourceFolder, setSourceFolder] = useState<{ id: string; name: string } | null>(null);
@@ -86,11 +132,39 @@ export function MediaPanel({
     return () => { mounted.current = false; requestId.current += 1; };
   }, []);
 
-  useEffect(() => {
-    setSelectedId(null);
-    setPlayingId(null);
-  }, [query]);
-
+  const catalogRef = useRef(catalog);
+  catalogRef.current=catalog;
+  const ready=!!catalog;
+  useEffect(()=>{
+    if(!ready) return;
+    function restore(){
+      const params=new URLSearchParams(location.search);
+      if(params.get("v")!=="media") return;
+      let title=catalogRef.current?.titles.find(item=>item.id===params.get("t"));
+      if(title && ((params.has("e") && !episodesOf(title).some(e=>e.id===params.get("e"))) || (params.has("s") && !title.seasons.some(s=>s.id===params.get("s"))))) title=undefined;
+      const episode=title && episodesOf(title).find(item=>item.id===params.get("e"));
+      const season=title?.seasons.find(item=>episode?item.episodes.some(e=>e.id===episode.id):item.id===params.get("s")) ?? title?.seasons[0];
+      const chip=params.get("filter")??"all";
+      setFilter(chip==="movie"||chip==="series"?chip:"all");
+      setStatusFilter(["watchlist","not_started","in_progress","completed"].includes(chip)?chip:"all");
+      setSelectedId(title?.id??null);setSeasonId(season?.id??null);setPlayingId(episode?.id??null);
+      setCountdown(null);
+      writeDriveUrl({t:title?.id??null,s:season?.id??null,e:episode?.id??null},true);
+    }
+    restore();
+    window.addEventListener("popstate",restore);window.addEventListener("rwz-media-location",restore);
+    return ()=>{window.removeEventListener("popstate",restore);window.removeEventListener("rwz-media-location",restore);};
+  },[ready]);
+  useEffect(()=>{
+    if(query){setSelectedId(null);setPlayingId(null);setCountdown(null);writeDriveUrl({t:null,s:null,e:null},true);}
+  },[query]);
+  function closeEpisode(){
+    setCountdown(null);
+    closeDriveLevel("e",()=>{writeDriveUrl({e:null},true);setPlayingId(null);});
+  }
+  function closeTitle(){
+    closeDriveLevel("t",()=>{writeDriveUrl({t:null,e:null,s:null},true);setSelectedId(null);});
+  }
   useEffect(() => {
     panelRef.current?.scrollIntoView({ block: "start" });
   }, [selectedId, playingId]);
@@ -155,9 +229,11 @@ export function MediaPanel({
   }
 
   function selectTitle(title: MediaTitle) {
+    setMenu(null);setExpanded(false);
     setSelectedId(title.id);
     const next = episodesOf(title).find((episode) => !episode.watch_completed_at);
-    setSeasonId(title.seasons.find((season) => season.episodes.some((e) => e.id === next?.id))?.id ?? title.seasons[0].id);
+    const season=title.seasons.find(s=>s.episodes.some(e=>e.id===next?.id))??title.seasons[0];
+    setSeasonId(season?.id??null);writeDriveUrl({v:"media",t:title.id,s:season?.id??null,e:null});
     setPlayingId(null);
     setError(null);
   }
@@ -165,7 +241,9 @@ export function MediaPanel({
   function play(title: MediaTitle, episode: MediaEpisode) {
     setCountdown(null);
     setSelectedId(title.id);
-    setSeasonId(title.seasons.find((season) => season.episodes.some((e) => e.id === episode.id))?.id ?? null);
+    if(new URLSearchParams(location.search).get("t")!==title.id) selectTitle(title);
+    const season=title.seasons.find(s=>s.episodes.some(e=>e.id===episode.id));
+    setSeasonId(season?.id??null);writeDriveUrl({t:title.id,s:season?.id??null,e:episode.id},!!new URLSearchParams(location.search).get("e"));
     setPlayingId(episode.id);
     setError(null);
   }
@@ -174,6 +252,7 @@ export function MediaPanel({
   const selected = titles.find((title) => title.id === selectedId);
   const selectedEpisodes = selected ? episodesOf(selected) : [];
   const playing = selectedEpisodes.find((episode) => episode.id === playingId);
+  useEffect(() => { if (!playing && windowMode.expanded) windowMode.leave(); }, [playing, windowMode.expanded, windowMode.leave]);
   const playingIndex = selectedEpisodes.findIndex((episode) => episode.id === playingId);
   const previousEpisode = selectedEpisodes[playingIndex - 1];
   const nextEpisode = selectedEpisodes[playingIndex + 1];
@@ -214,164 +293,18 @@ export function MediaPanel({
     return () => clearTimeout(timeout);
   }, [countdown, selected, nextEpisode]);
 
-  function TitleCard({ title }: { title: MediaTitle }) {
-    const items = episodesOf(title);
-    const watched = items.filter((episode) => episode.watch_completed_at).length;
-    return <button type="button" className={styles.titleCard} onClick={() => selectTitle(title)}>
-      <div className={styles.poster} data-tone={title.kind}>
-        {artwork(title)}
-        <span className={styles.kind}>{title.kind === "series" ? "SÉRIE" : "FILME"}</span>
-        {title.watchlist && <span className={styles.watchlistBadge}>★ Quero assistir</span>}
-        {watched === items.length && <span className={styles.finishedBadge}>✓ Assistido</span>}
-      </div>
-      <strong>{title.name}</strong>
-      <span className={styles.cardMeta}>{title.kind === "series"
-        ? countLabel(title.seasons.length, "temporada", "temporadas") + " · " + watched + "/" + items.length + " assistidos"
-        : progressLabel(items[0])}</span>
-      {title.kind === "movie" && <ProgressBar episode={items[0]} />}
-    </button>;
-  }
-
-  return <div ref={panelRef} className={styles.panel}>
-    <div className={styles.heading}>
-      <div><p className={styles.eyebrow}>SEU ACERVO PESSOAL</p><h1>Séries e filmes</h1>
-        <p className={styles.subtitle}>Continue de onde parou ou escolha o próximo título.</p></div>
-      {!playing && <div className={styles.actions}>
-        <button type="button" className={styles.primary} onClick={onOpenTV}>Modo TV</button>
-        <MyJamsButton className={styles.button} />
-        <button type="button" className={styles.button} onClick={() => setSourcePicker(true)}>Adicionar pasta</button>
-        <button type="button" className={styles.button} disabled={busy} onClick={() => void reload()}>
-          {busy ? "Atualizando…" : "Atualizar coleção"}
-        </button>
-      </div>}
-    </div>
-
-    {error && <p className={styles.error} role="alert">{error}</p>}
-    {!catalog && <p className={styles.status} role="status">{busy ? "Abrindo sua coleção…" : "Use Atualizar coleção para tentar novamente."}</p>}
-
-    {playing && selected ? <section className={styles.watch}>
-      <button type="button" className={styles.back} onClick={() => setPlayingId(null)}>← Voltar a {selected.name}</button>
-      <div className={styles.playerFrame}>
-        <VideoPlayer key={playing.id} fileId={playing.id} title={playing.title}
-          className={styles.video} onProgress={applyProgress}
-          onEnded={() => { if (autoNext && nextEpisode) setCountdown(8); }} />
-      </div>
-      {countdown !== null && nextEpisode && <div className={styles.autoNext} role="status">
-        <span>Próximo episódio em {countdown}s · {nextEpisode.title}</span>
-        <button type="button" className={styles.primary} onClick={() => play(selected, nextEpisode)}>Assistir agora</button>
-        <button type="button" className={styles.button} onClick={() => setCountdown(null)}>Cancelar</button>
-      </div>}
-      <label className={styles.autoNextOption}><input type="checkbox" checked={autoNext} onChange={(event) => {
-        setAutoNext(event.target.checked);
-        if (!event.target.checked) setCountdown(null);
-        try { localStorage.setItem("rwz-auto-next",event.target.checked ? "on" : "off"); } catch {}
-      }} /> Reproduzir próximo episódio automaticamente</label>
-      <div className={styles.watchMeta}><div><p className={styles.eyebrow}>{currentSeason?.name}</p>
-        <h2>{playing.title}</h2><p className={styles.subtitle}>{progressLabel(playing)}</p></div>
-        <div className={styles.actions}>
-          {previousEpisode && <button type="button" className={styles.button} onClick={() => play(selected, previousEpisode)}>← Anterior</button>}
-          {nextEpisode && <button type="button" className={styles.primary} onClick={() => play(selected, nextEpisode)}>Próximo episódio →</button>}
-        </div>
-      </div>
-    </section> : selected ? <section>
-      <button type="button" className={styles.back} onClick={() => setSelectedId(null)}>← Voltar à coleção</button>
-      <div className={styles.detailHero}>
-        <div className={styles.detailPoster} data-tone={selected.kind}>{artwork(selected)}</div>
-        <div className={styles.detailCopy}><p className={styles.eyebrow}>{selected.kind === "series" ? "SÉRIE" : "FILME"}</p>
-          <h2>{selected.name}</h2>
-          {selected.description && <p className={styles.description}>{selected.description}</p>}
-          <p className={styles.subtitle}>{selectedEpisodes.filter((e) => e.watch_completed_at).length} de {selectedEpisodes.length} assistidos</p>
-          <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => {
-              const resume = recent.find((item) => item.title.id === selected.id)?.episode;
-              play(selected, resume ?? selectedEpisodes.find((e) => !e.watch_completed_at) ?? selectedEpisodes[0]);
-            }}><PlayIcon /> Assistir</button>
-            <CreateJamButton fileId={selectedEpisodes.find((episode) => !episode.watch_completed_at)?.id ?? selectedEpisodes[0].id} className={styles.button} />
-            <button type="button" className={styles.button} onClick={() => onOpenFolder(selected.folder_id)}><FolderIcon size={16} /> Abrir no Drive</button>
-            <button type="button" className={styles.button} onClick={() => setEditing(true)}>Editar título e episódios</button>
-            <button type="button" className={styles.button} disabled={busy} aria-pressed={selected.watchlist}
-              onClick={() => void toggleWatchlist(selected)}>{selected.watchlist ? "★ Na minha lista" : "☆ Quero assistir"}</button>
-          </div>
-        </div>
-      </div>
-      <div className={styles.sectionHeading}><h2>{selected.kind === "series" ? "Episódios" : "Seu filme"}</h2>
-        {selected.kind === "series" && <label className={styles.seasonLabel}>Temporada
-          <select value={currentSeason?.id} onChange={(event) => setSeasonId(event.target.value)}>
-            {selected.seasons.map((season) => <option key={season.id} value={season.id}>{season.name}</option>)}
-          </select>
-        </label>}
-      </div>
-      <ol className={styles.episodes}>
-        {currentSeason?.episodes.map((episode, index) => <li key={episode.id} className={styles.episode}>
-          <button type="button" className={styles.episodePlay} onClick={() => play(selected, episode)}>
-            <span className={styles.episodeNumber}>{String(index + 1).padStart(2, "0")}</span>
-            <span className={styles.episodeName}><strong>{episode.title}</strong><small>{progressLabel(episode)}</small><ProgressBar episode={episode} /></span>
-            <span className={styles.playCircle}><PlayIcon /></span>
-          </button>
-          <button type="button" className={styles.watchedButton} disabled={updatingId !== null}
-            aria-label={(episode.watch_completed_at ? "Desmarcar assistido em " : "Marcar como assistido: ") + episode.title}
-            aria-pressed={!!episode.watch_completed_at} onClick={() => void toggleWatched(episode)}>
-            {updatingId === episode.id ? "Salvando…" : episode.watch_completed_at ? "✓ Assistido" : "Marcar assistido"}
-          </button>
-        </li>)}
-      </ol>
-    </section> : catalog && <>
-      {!needle && featured && <section className={styles.hero}>
-        <div className={styles.heroArt} data-tone={featured.title.kind}>{artwork(featured.title)}</div>
-        <div className={styles.heroCopy}>
-          <p className={styles.eyebrow}>{recent.length ? "RETOME SUA SESSÃO" : "DA SUA COLEÇÃO"}</p>
-          <h2>{featured.title.name}</h2>
-          <p>{featured.episode.title}{featured.episode.watch_position_seconds ? " · " + formatDuration(featured.episode.watch_position_seconds) : ""}</p>
-          <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => play(featured.title, featured.episode)}>
-              <PlayIcon /> {recent.length ? "Continuar assistindo" : "Assistir"}
-            </button>
-            <button type="button" className={styles.button} onClick={() => selectTitle(featured.title)}>Ver detalhes</button>
-          </div>
-        </div>
-      </section>}
-
-      {!needle && recent.length > 0 && <section className={styles.section}>
-        <div className={styles.sectionHeading}><h2>Continue assistindo</h2><span>Seu histórico acompanha sua conta</span></div>
-        <div className={styles.continueGrid}>{recent.slice(0, 8).map(({ title, season, episode }) =>
-          <button type="button" key={episode.id} className={styles.continueCard} onClick={() => play(title, episode)}>
-            <div className={styles.continueArt} data-tone={title.kind}>{artwork(title)}<span className={styles.playCircle}><PlayIcon /></span></div>
-            <div className={styles.continueCopy}><small>{title.name}{title.kind === "series" ? " · " + season.name : ""}</small>
-              <strong>{episode.title}</strong><ProgressBar episode={episode} />
-              <small>{formatDuration(episode.watch_position_seconds ?? 0)}{episode.watch_duration_seconds ? " de " + formatDuration(episode.watch_duration_seconds) : ""}</small>
-            </div>
-          </button>)}</div>
-      </section>}
-
-      <section className={styles.section}>
-        <div className={styles.sectionHeading}><h2>{needle ? "Resultados da busca" : "Minha coleção"}</h2>
-          <label className={styles.seasonLabel}>Histórico<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="all">Todos</option><option value="not_started">Não comecei</option>
-            <option value="in_progress">Em andamento</option><option value="completed">Concluídos</option>
-            <option value="watchlist">Quero assistir</option></select></label>
-          <div className={styles.filters} aria-label="Tipo de vídeo">
-            {([["all", "Tudo"], ["series", "Séries"], ["movie", "Filmes"]] as const).map(([value, label]) =>
-              <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
-          </div>
-        </div>
-        {visible.length ? <div className={styles.titleGrid}>{visible.map((title) => <TitleCard key={title.id} title={title} />)}</div>
-          : <div className={styles.empty}><VideoIcon size={35} />
-            <h3>{titles.length || needle ? "Nenhum título encontrado" : "Sua primeira sessão começa aqui"}</h3>
-            <p>{titles.length || needle ? "Tente outro nome ou tipo de vídeo." : "Organize os vídeos nas pastas Séries e Filmes do seu Drive. Eles aparecem aqui com o histórico da sua conta."}</p>
-            {needsSetup && <button type="button" className={styles.primary} disabled={busy} onClick={() => void reload(true)}>Criar pastas Séries e Filmes</button>}
-          </div>}
-      </section>
-
-      <details className={styles.organize}>
-        <summary>Como organizar minha coleção?</summary>
+  const home=!query.trim() && filter==="all" && statusFilter==="all";
+  const resume=recent.find(item=>item.title.id===selected?.id)?.episode;
+  const primaryEpisode=resume??selectedEpisodes.find(e=>!e.watch_completed_at)??selectedEpisodes[0];
+  const organization=<div className={styles.organize}>
         <p>Na raiz do Drive, use uma pasta <strong>Séries</strong> e outra <strong>Filmes</strong>.</p>
         <ul><li>Séries → Nome da série → Temporada 1 → 01 - Episódio.mp4</li>
           <li>Filmes → Nome do filme → Nome do filme.mp4</li></ul>
         <p>Use números nos nomes para ordenar episódios e temporadas. Coloque uma imagem <strong>capa.jpg</strong>, <strong>capa.png</strong> ou <strong>capa.webp</strong> na pasta da série ou do filme para usar como capa.</p>
-        {(catalog.sources ?? []).length > 0 && <div className={styles.sources}>
-          <h3>Pastas adicionadas</h3>{catalog.sources.map((source) => <div key={source.folder_id}>
+        {(catalog?.sources ?? []).length > 0 && <div className={styles.sources}>
+          <h3>Pastas adicionadas</h3>{catalog!.sources.map((source) => <div key={source.folder_id}>
             <span>{source.name} · {source.kind === "series" ? "Série" : "Filmes"}</span>
-            <button type="button" className={styles.button} disabled={busy} onClick={async () => {
+            <button type="button" className="btn" disabled={busy} onClick={async () => {
               setBusy(true);
               try { setCatalog(await mediaApi.removeSource(source.folder_id)); }
               catch (err) { setError(err instanceof ApiError ? err.message : "Não foi possível remover a classificação."); }
@@ -380,27 +313,117 @@ export function MediaPanel({
           </div>)}
         </div>}
         <div className={styles.actions}>{rootFolders.map((folder) =>
-          <button type="button" className={styles.button} key={folder.id} onClick={() => onOpenFolder(folder.id)}><FolderIcon size={16} /> Abrir {folder.name}</button>)}
-          {needsSetup && <button type="button" className={styles.button} disabled={busy} onClick={() => void reload(true)}>Criar pastas que faltam</button>}
+          <button type="button" className="btn" key={folder.id} onClick={() => onOpenFolder(folder.id)}><FolderIcon size={16} /> Abrir {folder.name}</button>)}
+          {needsSetup && <button type="button" className="btn" disabled={busy} onClick={() => void reload(true)}>Criar pastas Séries e Filmes</button>}
         </div>
-      </details>
+  </div>;
+  function chooseSeason(id:string){setSeasonId(id);writeDriveUrl({s:id},true);setMenu(null);}
+  return <div ref={panelRef} className={styles.panel}>
+    {!selected && <PanelHeader title="Assistir" className={styles.heading}><Link className="btn" href="/drive/cinema">Cinema</Link><div className={styles.menuAnchor}>
+      <button className="btn-icon" aria-label="Opções da coleção" aria-expanded={menu==="home"} onClick={()=>setMenu(menu==="home"?null:"home")}><MenuDotsIcon/></button>
+      {menu==="home" && <ActionMenu title="Coleção" onClose={()=>setMenu(null)}>
+        <button onClick={()=>{setMenu(null);setSourcePicker(true);}}>Adicionar pasta</button>
+        <button disabled={busy} onClick={()=>{setMenu(null);void reload();}}>Atualizar coleção</button>
+        <MyJamsButton className="btn"/><button onClick={()=>setMenu("organize")}>Como organizar</button></ActionMenu>}
+    </div></PanelHeader>}
+    {error && <p role="alert" className={styles.error}><Mascot glyph="alert" size={40}/>{error}</p>}
+    {!catalog && (busy ? <Loading label="Carregando coleção"/> : <button className="btn" onClick={()=>void reload()}>Atualizar coleção</button>)}
+    {playing && selected ? <section className={styles.watch}>
+      <div ref={playerFrame} data-player-window={windowMode.expanded} className={styles.playerFrame}>
+        <VideoPlayer windowMode={windowMode} key={playing.id} fileId={playing.id} title={playing.title}
+          className={styles.video} onProgress={applyProgress}
+          onBack={closeEpisode} onPrevious={previousEpisode?()=>play(selected,previousEpisode):undefined}
+          onNext={nextEpisode?()=>play(selected,nextEpisode):undefined}
+          artwork={selected.cover_file_id?filesApi.streamUrl(selected.cover_file_id):undefined}
+          showName={selected.name} episodeLabel={[episodeCode(selected,playing),playing.title].filter(Boolean).join(" · ")}
+          overlay={countdown!==null && nextEpisode && <div className={styles.autoNext} role="status">
+            <div className={styles.nextArt}>{artwork(selected)}</div><span>Próximo: {nextEpisode.title} · {countdown}s</span>
+            <button className="btn btn-primary" onClick={()=>play(selected,nextEpisode)}>Assistir agora</button>
+            <button className="btn" onClick={()=>setCountdown(null)}>Cancelar</button></div>}
+          onEnded={() => { if (autoNext && nextEpisode) setCountdown(8); }} />
+      </div>
+      <label className={styles.autoNextOption}><input type="checkbox" checked={autoNext} onChange={(event) => {
+        setAutoNext(event.target.checked);
+        if (!event.target.checked) setCountdown(null);
+        try { localStorage.setItem("rwz-auto-next",event.target.checked ? "on" : "off"); } catch {}
+      }} /> Reproduzir próximo episódio automaticamente</label>
+      <div className={styles.watchMeta}><div><p className={styles.seasonName}>{currentSeason?.name}</p>
+        <h2>{playing.title}</h2><p className={styles.subtitle}>{progressLabel(playing)}</p></div>
+      </div>
+    </section> : selected ? <section>
+      <button type="button" className={styles.back} onClick={closeTitle}>← Voltar à coleção</button>
+      <div className={styles.detailHero}>
+        {selected.cover_file_id && <div className={styles.blurred} style={{backgroundImage:"url("+filesApi.streamUrl(selected.cover_file_id)+")"}}/>}
+        <div className={styles.detailPoster} data-tone={selected.kind}>{artwork(selected)}</div>
+        <div className={styles.detailCopy}>
+          <h2>{selected.name}</h2>
+          {selected.description && <><p className={styles.description} data-expanded={expanded}>{selected.description}</p><button className="btn btn-ghost" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Ver menos":"Ver mais"}</button></>}
+          <p className={styles.subtitle}>{selectedEpisodes.filter((e) => e.watch_completed_at).length} de {selectedEpisodes.length} assistidos</p>
+        </div>
+        <div className={styles.detailActions}><button type="button" className="btn btn-primary" disabled={!primaryEpisode} onClick={()=>play(selected,primaryEpisode)}><PlayIcon/>{resume ? ["Continuar",episodeCode(selected,resume)].filter(Boolean).join(" ")+" · "+formatDuration(resume.watch_position_seconds??0) : selectedEpisodes.length && selectedEpisodes.every(e=>e.watch_completed_at)?"Assistir de novo":"Assistir"}</button>
+          <button className="btn" aria-pressed={selected.watchlist} disabled={busy} onClick={()=>void toggleWatchlist(selected)}><StarIcon size={16}/>Quero assistir</button>
+          {primaryEpisode && <CreateJamButton fileId={primaryEpisode.id} className="btn" label="Jam"/>}
+          <div className={styles.menuAnchor}><button className="btn-icon" aria-label="Opções do título" aria-expanded={menu==="title"} onClick={()=>setMenu(menu==="title"?null:"title")}><MenuDotsIcon/></button>
+            {menu==="title" && <ActionMenu title={selected.name} onClose={()=>setMenu(null)}><button onClick={()=>onOpenFolder(selected.folder_id)}>Abrir no Drive</button><button onClick={()=>{setMenu(null);setEditing(true);}}>Editar título e episódios</button>
+              {selected.kind==="movie" && primaryEpisode && <button disabled={updatingId!==null} aria-pressed={!!primaryEpisode.watch_completed_at}
+                onClick={()=>{setMenu(null);void toggleWatched(primaryEpisode);}}>{primaryEpisode.watch_completed_at?"Desmarcar assistido":"Marcar como assistido"}</button>}
+            </ActionMenu>}</div>
+        </div>
+      </div>
+      {selected.kind==="series" && <><div className={styles.seasons}>
+        {selected.seasons.length>10 ? <button className="btn" onClick={()=>setMenu("seasons")}>{currentSeason?.name}</button> : <div className="chips">{selected.seasons.map(season=><button className="chip" key={season.id} aria-pressed={currentSeason?.id===season.id} onClick={()=>chooseSeason(season.id)}>{season.name}</button>)}</div>}
+      </div>
+      <ol className={styles.episodes}>
+        {currentSeason?.episodes.map((episode, index) => <li key={episode.id} className={styles.episode}>
+          <button type="button" className={styles.episodePlay} onClick={() => play(selected, episode)}>
+            <span className={styles.episodeNumber}>{String(index + 1).padStart(2, "0")}</span>
+            <span className={styles.episodeName}><strong>{episode.title}</strong><small>{episode.duration_seconds?Math.ceil(episode.duration_seconds/60)+" min":progressLabel(episode)}</small><ProgressBar episode={episode} /></span>
+
+          </button>
+          <button type="button" className={styles.watchedButton} disabled={updatingId !== null}
+            aria-label={(episode.watch_completed_at ? "Desmarcar assistido em " : "Marcar como assistido: ") + episode.title}
+            aria-pressed={!!episode.watch_completed_at} onClick={() => void toggleWatched(episode)}>
+            {updatingId === episode.id ? <span className="spinner"/> : <CheckIcon/>}
+          </button>
+        </li>)}
+      </ol></>}
+    </section> : catalog && <>
+      <div className={styles.filtersBar}><div className="chips" aria-label="Filtrar coleção">
+        {([["all","Tudo"],["series","Séries"],["movie","Filmes"],["in_progress","Em andamento"],["watchlist","Quero assistir"],["completed","Concluídos"],["not_started","Não comecei"]] as const).map(([value,label])=><button className="chip" key={value} aria-pressed={(filter!=="all"?filter:statusFilter)===value} onClick={()=>{
+          setFilter(value==="series"||value==="movie"?value:"all");setStatusFilter(["series","movie"].includes(value)?"all":value);writeDriveUrl({filter:value==="all"?null:value},true);
+        }}>{label}</button>)}
+      </div></div>
+      {home && featured?.episode && <section className={styles.hero}><div className={styles.heroArt}>{artwork(featured.title)}</div>
+        <div className={styles.heroCopy}><h2>{featured.title.name}</h2><p>{[episodeCode(featured.title,featured.episode),formatDuration(featured.episode.watch_position_seconds??0)].filter(Boolean).join(" · ")}</p><div className={styles.actions}>
+        <button className="btn btn-primary" onClick={()=>play(featured.title,featured.episode)}><PlayIcon/>{recent.length?"Continuar assistindo":"Assistir"}</button>
+        <button className="btn" onClick={()=>selectTitle(featured.title)}>Ver detalhes</button></div></div></section>}
+      {home && recent.length>0 && <Carousel title="Continue assistindo" wide>{recent.map(({title,episode})=><button key={episode.id} className={styles.continueCard} onClick={()=>play(title,episode)}>
+        <div className={styles.continueArt}>{artwork(title)}<ProgressBar episode={episode}/></div><div className={styles.continueCopy}><strong>{title.name}</strong>
+        <small>{[episodeCode(title,episode),episode.watch_duration_seconds ? "faltam "+Math.ceil(Math.max(0,episode.watch_duration_seconds-(episode.watch_position_seconds??0))/60)+" min" : progressLabel(episode)].filter(Boolean).join(" · ")}</small></div></button>)}</Carousel>}
+      {home ? (["Quero assistir","Séries","Filmes"] as const).map((label,i)=>{
+        const items=titles.filter(t=>i===0?t.watchlist:t.kind===(i===1?"series":"movie"));
+        return items.length>0 && <Carousel title={label} key={label}>{items.map(t=><TitleCard key={t.id} title={t} selectTitle={selectTitle}/>)}</Carousel>;
+      }) : <div className={styles.titleGrid}>{visible.map(t=><TitleCard key={t.id} title={t} selectTitle={selectTitle}/>)}</div>}
+      {!visible.length && <div className={styles.empty}><Mascot glyph={titles.length?"search":"folder"} size={88}/><h2>{titles.length?"Nenhum título encontrado":"Como organizar minha coleção?"}</h2>{titles.length?<p>Tente outro nome ou filtro.</p>:organization}</div>}
     </>}
+    {menu==="organize" && <Sheet title="Como organizar minha coleção?" onClose={()=>setMenu(null)}>{organization}</Sheet>}
+    {menu==="seasons" && selected && <Sheet title="Escolher temporada" onClose={()=>setMenu(null)}><div className="sheet-menu">{selected.seasons.map(s=><button key={s.id} aria-pressed={s.id===currentSeason?.id} onClick={()=>chooseSeason(s.id)}>{s.name}</button>)}</div></Sheet>}
     {editing && selected && <MediaEditor title={selected} onCancel={() => setEditing(false)}
       onSaved={(data) => { setCatalog(data); setEditing(false); }} />}
     {sourcePicker && <DrivePicker mode="folder" onCancel={() => setSourcePicker(false)}
       onFolder={(folder) => { setSourceFolder(folder); setSourcePicker(false); }} />}
-    {sourceFolder && <div className={dialogs.overlay} onClick={() => { if (!busy) setSourceFolder(null); }}>
-      <form className={dialogs.dialog} role="dialog" aria-modal="true" aria-label="Adicionar pasta à coleção"
+    {sourceFolder && <Sheet title={sourceFolder.name} onClose={()=>{if(!busy)setSourceFolder(null);}}>
+      <form className={dialogs.form}
         onClick={(event) => event.stopPropagation()} onSubmit={registerSource}>
-        <h2>{sourceFolder.name}</h2>
+        
         <label>Organizar como<select value={sourceKind} onChange={(event) => setSourceKind(event.target.value as "series" | "movies")}>
           <option value="series">Uma série, com temporadas dentro da pasta</option>
           <option value="movies">Uma coleção de filmes</option></select></label>
         <p className={dialogs.hint}>Os arquivos desta pasta entram no catálogo da sua conta.</p>
         {error && <p className={dialogs.error}>{error}</p>}
-        <div className={dialogs.actions}><button type="button" className={dialogs.button} disabled={busy} onClick={() => setSourceFolder(null)}>Cancelar</button>
-          <button type="submit" className={dialogs.primary} disabled={busy}>{busy ? "Adicionando…" : "Adicionar à coleção"}</button></div>
+        <div className={dialogs.actions}><button type="button" className="btn" disabled={busy} onClick={() => setSourceFolder(null)}>Cancelar</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Adicionando…" : "Adicionar à coleção"}</button></div>
       </form>
-    </div>}
+    </Sheet>}
   </div>;
 }

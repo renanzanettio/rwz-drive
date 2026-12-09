@@ -1,5 +1,26 @@
 # Changelog
 
+## Séries online no Modo TV, temporadas e histórico
+
+- Séries e desenhos do Cinema podem entrar na grade de canais e nas Jams do Modo TV por streaming.
+- O Cinema permite salvar uma temporada completa em segundo plano, com nova tentativa para episódios pendentes.
+- O histórico da conta guarda episódios assistidos e o ponto de retomada de filmes e séries por streaming.
+
+## Cinema
+
+- Em Assistir, pesquise filmes e episódios pelo Cinemeta ou pelo catálogo de um addon salvo na conta.
+- Reproduza uma fonte, abra uma Jam por convite ou importe o arquivo diretamente para Filmes ou Séries. A configuração de torrents está no guia do Termux.
+
+## Player, Drive e canais ao vivo
+
+- O player pode ocupar a janela inteira. Na Jam, os controles ficam sobre o vídeo e desaparecem após três segundos de inatividade.
+- No Drive, o card inteiro abre a pasta ou o arquivo e mantém o menu de ações independente.
+- O Modo TV prepara até três durações pendentes ao mesmo tempo. A opção **Jam do canal** compartilha a programação ao vivo por convite.
+
+## Interface móvel do RWZ Drive
+
+- Nova navegação por abas, histórico por URL, catálogo Assistir, controles de vídeo e guia do Modo TV. Marca e tema escuro atualizados.
+
 ## v1.0.0 — Primeira versão estável
 
 ### Núcleo do Drive
