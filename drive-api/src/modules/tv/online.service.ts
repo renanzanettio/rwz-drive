@@ -1,3 +1,4 @@
+import {resolveEpisode,openVideo} from "../cinema/source";
 import {db,runInTransaction} from "../../db";
 import {uuid} from "../../utils/uuid";
 import {HttpError} from "../../middlewares/errorHandler";
@@ -47,4 +48,27 @@ export function onlinePrograms(owner:string,show:string) {
     WHERE s.owner_id=? AND s.id=? ORDER BY i.season,i.episode,e.video_id`).all(owner,show)
     .map(row=>({file_id:String(row.file_id),show:String(row.show),duration_ms:Number(row.duration_ms),external:true,
       title:"T"+row.season+" · E"+row.episode+(row.episode_title?" · "+row.episode_title:"")}));
+}
+
+export function playbackSource(owner:string,item:string){
+  return db.prepare(`SELECT e.show_id,e.video_id,e.version_name,m.url,m.id provider,
+    c.provider_id choice,r.source cached
+    FROM tv_online_episodes e JOIN tv_online_shows s ON s.id=e.show_id
+    LEFT JOIN tv_source_choices c ON c.show_id=s.id
+    JOIN cinema_manifests m ON m.id=coalesce(c.provider_id,s.provider_id) AND m.owner_id=s.owner_id
+    LEFT JOIN tv_resolved_sources r ON r.item_id=e.item_id AND r.provider_id=m.id
+    WHERE e.item_id=? AND s.owner_id=?`).get(item,owner);
+}
+export async function changeSource(owner:string,item:string,provider:string){
+  const from=playbackSource(owner,item);
+  const manifest=db.prepare("SELECT url FROM cinema_manifests WHERE id=? AND owner_id=?").get(provider,owner);
+  if(!from||!manifest)throw new HttpError(404,"Série ou manifest indisponível.");
+  const source=await resolveEpisode(String(manifest.url),String(from.video_id),String(from.version_name),AbortSignal.timeout(20000));
+  const probe=await openVideo(source,AbortSignal.timeout(15000),"bytes=0-1");
+  probe.destroy();
+  if(probe.statusCode!==200&&probe.statusCode!==206)throw new HttpError(502,"O novo manifest não entregou o episódio.");
+  runInTransaction(()=>{
+    db.prepare("INSERT OR REPLACE INTO tv_source_choices VALUES(?,?)").run(from.show_id,provider);
+    db.prepare("INSERT OR REPLACE INTO tv_resolved_sources VALUES(?,?,?)").run(item,provider,source);
+  });
 }

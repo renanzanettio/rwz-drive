@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiError, mediaApi, tvApi, type MediaCatalog, type TVChannel, type TVProgram } from "@/lib/api-client";
-import Link from "next/link";
+import { DriveViewLink } from "./DriveViewLink";
 import { measureDuration } from "@/lib/video-duration";
 import { type OnlineShow, filesApi } from "@/lib/api-client";
 import { formatDuration } from "@/lib/format";
@@ -11,6 +11,7 @@ import { MenuDotsIcon } from "./icons";
 import { Sheet, ActionMenu, PanelHeader } from "./Sheet";
 import { CreateJamButton } from "./JamActions";
 import { usePlayerWindow } from "./usePlayerWindow";
+import {TVSource} from "./TVSource";
 import { VideoPlayer } from "./VideoPlayer";
 import { ConfirmModal } from "./Modals";
 import dialogs from "./MediaDialogs.module.css";
@@ -105,10 +106,10 @@ function ChannelEditor({ catalog, online, channel, nextNumber, onSaved, onCancel
         <input type="checkbox" disabled={busy} checked={selected.includes(show.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,show.id]:ids.filter(id=>id!==show.id))}/>
       </label>)}</div>
       {online.length>0&&<div className={styles.showList}>{shownOnline.map(show=><label key={show.id}><Mascot glyph="tv" size={48}/>
-        <span>{show.name}<small>Cinema · {show.provider} · {show.episodes} episódios</small></span>
+        <span>{show.name}<small>Online · {show.provider} · {show.episodes} episódios</small></span>
         <input type="checkbox" disabled={busy} checked={selected.includes(show.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,show.id]:ids.filter(id=>id!==show.id))}/>
       </label>)}</div>}
-      {!busy&&<Link href="/drive/cinema">Buscar séries e desenhos no Cinema</Link>}
+      {!busy&&<DriveViewLink view="online">Buscar séries e desenhos em Assistir online</DriveViewLink>}
       {!online.length && !shows.length && <p className={dialogs.hint}>Adicione séries à coleção para montar um canal.</p>}
       <p className={dialogs.hint}>O canal repete a programação e continua avançando quando você sai. Salvar gera uma programação nova a partir de agora.</p>
       {progress && <progress aria-label="Preparação do canal" value={measured.done} max={measured.total||1}/>}
@@ -260,6 +261,7 @@ export function TVPanel() {
 
   const channel = tuned?.channel.id === selectedId ? tuned.channel : null;
   const current = channel?.current;
+  const [sourceRevision,setSourceRevision]=useState(0);
   const nextNumber = Math.min(999, Math.max(0, ...channels.map((item) => item.number)) + 1);
   async function fullscreen() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else if(panelRef.current?.requestFullscreen) await panelRef.current.requestFullscreen(); else {const video=panelRef.current?.querySelector("video") as (HTMLVideoElement & {webkitEnterFullscreen?:()=>void})|null;if(video?.webkitEnterFullscreen)video.webkitEnterFullscreen();else setError("Tela cheia indisponível neste navegador.");} }
@@ -279,7 +281,7 @@ export function TVPanel() {
         if((e.target as Element).closest("input, [role=dialog], button:not([aria-label='Mostrar controles de reprodução'])"))return;
         gesture.current={x:e.touches[0].clientX,y:e.touches[0].clientY};
       }} onTouchCancel={()=>{gesture.current=null;}} onTouchEnd={e=>{if(!gesture.current)return;const p=e.changedTouches[0],dy=p.clientY-gesture.current.y,dx=p.clientX-gesture.current.x;gesture.current=null;if(Math.abs(dy)>=60&&Math.abs(dy)>Math.abs(dx))step(dy<0?1:-1);}}>
-      {channel && current && tuned ? <VideoPlayer windowMode={windowMode} key={channel.id+":"+current.start_at+":"+current.file_id}
+      {channel && current && tuned ? <VideoPlayer windowMode={windowMode} key={channel.id+":"+current.start_at+":"+current.file_id+":"+sourceRevision}
         fileId={current.file_id} title={current.title} showName={channel.name} episodeLabel={current.title} className={styles.video}
         live={{external:current.external,channelId:channel.id,position:current.offset_seconds??0,receivedAt:tuned.receivedAt}} onEnded={()=>refreshRef.current()}
         onFullscreen={fullscreen} onSurfaceTap={()=>{if(document.fullscreenElement)identify(channel.id);}}
@@ -294,6 +296,7 @@ export function TVPanel() {
       {channel && <section className={styles.now}><div className={styles.nowHeader}><div><small>Agora</small><h2>{current?.show??channel.name}</h2></div>
         <div className={styles.actions}>{current && <CreateJamButton fileId={current.file_id} channelId={channel.id} className="btn" label="Jam do canal"/>}<div className={styles.anchor}><button className="btn-icon" aria-label="Opções do canal" aria-expanded={menu==="channel"} onClick={()=>setMenu(menu==="channel"?null:"channel")}><MenuDotsIcon/></button>
           {menu==="channel" && <ActionMenu title={channel.name} onClose={()=>setMenu(null)}><button onClick={()=>{setMenu(null);setEditing(channel);}}>Editar ou reprogramar</button><button className="btn-danger" onClick={()=>{setMenu(null);setDeleting(channel);}}>Excluir canal</button></ActionMenu>}</div></div></div>
+        {current?.external&&<TVSource key={current.file_id} item={current.file_id} changed={()=>setSourceRevision(v=>v+1)}/>}
         {current && <><p>{current.title}</p><small>{clock(current.start_at)}–{clock(current.end_at)} · {formatDuration(current.duration_ms/1000)}</small>{tuned && <ChannelTime channel={channel} receivedAt={tuned.receivedAt} progress/>}</>}
         {channel.next[0] && <p>A seguir: {channel.next[0].show} · {clock(channel.next[0].start_at)}</p>}</section>}
     </div>}

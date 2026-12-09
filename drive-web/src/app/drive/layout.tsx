@@ -1,3 +1,4 @@
+import {OfflineAccount} from "@/components/Offline";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-server";
 
@@ -6,5 +7,5 @@ export default async function DriveLayout({ children }: { children: React.ReactN
   if (!user) {
     redirect("/login");
   }
-  return <>{children}</>;
+  return <><OfflineAccount id={user.id}/>{children}</>;
 }

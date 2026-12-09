@@ -5,7 +5,7 @@ export interface Saved {id:string;name:string;url:string}
 export interface Catalog {type:Kind;id:string;name?:string;extra?:{name:string;isRequired?:boolean;options?:string[]}[];extraSupported?:string[]}
 export interface Manifest {name:string;catalogs?:Catalog[];resources?:(string|{name:string;types?:string[];idPrefixes?:string[]})[];types?:string[];idPrefixes?:string[]}
 export interface Episode {id:string;title?:string;name?:string;season?:number;episode?:number;number?:number}
-export interface Meta {id:string;type:Kind;name:string;poster?:string;releaseInfo?:string;year?:string;videos?:Episode[]}
+export interface Meta {id:string;type:Kind;name:string;poster?:string;description?:string;genres?:string[];runtime?:string;releaseInfo?:string;year?:string;videos?:Episode[]}
 export interface Stream {name?:string;title?:string;description?:string;url?:string;infoHash?:string;fileIdx?:number;behaviorHints?:{proxyHeaders?:unknown}}
 export interface ImportStatus {status:"idle"|"downloading"|"error"|"done";bytes?:number;total?:number;error?:string;file_id?:string}
 export const universal="https://v3-cinemeta.strem.io/manifest.json";

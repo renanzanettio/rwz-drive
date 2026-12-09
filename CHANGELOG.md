@@ -1,5 +1,12 @@
 # Changelog
 
+## Downloads, fontes alternativas e marcações de anime
+
+- Fila do Drive e cache de áudio do YouTube com gerenciamento em Downloads.
+- Filmes, episódios e músicas disponíveis offline no aparelho.
+- Troca de manifest no Cinema e em séries do Modo TV.
+- Botões por trecho de abertura e encerramento, com contagem opcional.
+
 ## Séries online no Modo TV, temporadas e histórico
 
 - Séries e desenhos do Cinema podem entrar na grade de canais e nas Jams do Modo TV por streaming.

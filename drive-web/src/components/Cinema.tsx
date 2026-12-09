@@ -1,6 +1,6 @@
 "use client";
 import {formatDuration} from "@/lib/format";
-import Link from "next/link";
+import { DriveViewLink } from "./DriveViewLink";
 import {useEffect,useRef,useState} from "react";
 import {Sheet} from "./Sheet";
 import {CinemaDetail} from "./CinemaDetail";
@@ -45,7 +45,7 @@ export function Cinema(){
   type Recent={title:string;title_id:string;kind:"movie"|"series";catalog_id:string;provider_id:string;position:number;season:number;episode:number;finished:number};
   const [recent,setRecent]=useState<Recent[]>([]);
   useEffect(()=>{if(selection)return;let active=true;api<Recent[]>("/recent").then(rows=>{if(active)setRecent(rows);}).catch(()=>{});return()=>{active=false;};},[selection]);
-  const active=useRef<AbortController|null>(null), detail=useRef<HTMLElement>(null);
+  const active=useRef<AbortController|null>(null);
   useEffect(()=>{let ok=true;api<Saved[]>("/manifests").then(v=>{if(ok)setSaved(v);}).catch(e=>{if(ok)setError(message(e));}).finally(()=>{if(ok)setLoaded(true);});return()=>{ok=false;active.current?.abort();};},[]);
   const catalogs=manifest?.catalogs?.filter(c=>["movie","series"].includes(c.type))??[];
   useEffect(()=>{
@@ -70,8 +70,8 @@ export function Cinema(){
       setOffset(more && found.size===results.length && !query.trim()?0:next);setResults([...found.values()]);setSearched(success);
     }catch(e){if(!controller.signal.aborted)setError(message(e));}finally{if(!controller.signal.aborted)setSearching(false);}
   }
-  return <main className={css.page}><header className={css.header}><div><Link href="/drive?v=media">← Assistir</Link><h1>Cinema</h1></div>
-    <button className="btn" onClick={()=>setManager(true)}>Manifests salvos</button></header>
+  return <section className={css.page}><header className={css.header}><h1>Assistir online</h1><div className={css.actions}>
+    <DriveViewLink className="btn" view="downloads">Downloads</DriveViewLink><button className="btn" onClick={()=>setManager(true)}>Fontes de vídeo</button></div></header>
     <p className={css.intro}>Encontre filmes e séries para assistir agora, compartilhar em uma Jam ou salvar no Drive.</p>
     {loaded&&!saved.length&&<button className="btn btn-primary" onClick={()=>setManager(true)}>Adicionar primeiro manifest</button>}
     <form className={css.search} onSubmit={e=>{e.preventDefault();void search();}}>
@@ -87,12 +87,12 @@ export function Cinema(){
       clear();setCatalog(row.catalog_id==="cinemeta"?"":row.catalog_id);setSource(row.provider_id);select({id:row.title_id,name:row.title,type:row.kind});
     }}>{row.title}{row.kind==="series"?" · T"+row.season+" E"+row.episode:""} · {row.finished?"Assistido":formatDuration(row.position)}</button>)}</div></section>}
     {error&&<p role="alert">{error}</p>}
-    {selection&&<section ref={detail} className={css.detail}><CinemaDetail key={[selection.type,selection.id,source?.id,catalog?.id].join("/")} meta={selection} catalog={catalog} source={source} manage={()=>setManager(true)} close={()=>select(null)}/></section>}
+    {selection&&<Sheet title={selection.name} className={css.titleSheet} onClose={()=>select(null)}><div className={css.detail}><CinemaDetail key={[selection.type,selection.id,catalog?.id].join("/")} sources={saved} changeSource={setSource} meta={selection} catalog={catalog} source={source} manage={()=>setManager(true)} /></div></Sheet>}
     {searched&&!results.length&&<p role="status">Nenhum título encontrado nesta busca.</p>}
-    <div className={css.grid}>{results.map(m=><button key={m.type+m.id} className={css.tile} onClick={()=>{select(m);requestAnimationFrame(()=>detail.current?.scrollIntoView({block:"start"}));}}>
-      {m.poster&&/^https?:\/\//i.test(m.poster)?<img loading="lazy" referrerPolicy="no-referrer" alt="" src={m.poster}/>:<span className={css.noPoster} aria-hidden="true">▶</span>}
-      <strong>{m.name}</strong><small>{m.type==="movie"?"Filme":"Série"} {m.releaseInfo||m.year||""}</small></button>)}</div>
+    <div className={css.grid}>{results.map(m=><button key={m.type+m.id} className={css.tile} onClick={()=>select(m)}>
+      {m.poster&&/^https?:\/\//i.test(m.poster)?<img loading="lazy" referrerPolicy="no-referrer" alt="" src={m.poster}/>:<span className={css.noPoster} aria-hidden="true">{m.name.slice(0,1)}</span>}
+      <span className={css.tileCopy}><small>{[m.type==="movie"?"Filme":"Série",m.releaseInfo||m.year].filter(Boolean).join(" · ")}</small><strong>{m.name}</strong></span></button>)}</div>
     {offset>0&&<button className="btn" disabled={searching} onClick={()=>void search(true)}>Carregar mais</button>}
     {manager&&<ManifestManager list={saved} onChange={items=>{setSaved(items);if(catalogId&&!items.some(m=>m.id===catalogId)){clear();setCatalog("");}}} onClose={()=>setManager(false)}/>}
-  </main>;
+  </section>;
 }

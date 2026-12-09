@@ -6,6 +6,8 @@ import styles from "./VideoPlayer.module.css";
 import { bindMediaSession } from "@/lib/media-session";
 import { formatDuration } from "@/lib/format";
 import { Sheet } from "./Sheet";
+import { DeviceVolume } from "./DeviceVolume";
+import { UploadIcon } from "./icons";
 import {useCinemaProgress} from "@/lib/cinema-progress";
 import { apiUrl } from "@/lib/cinema";
 import { usePlayerWindow } from "./usePlayerWindow";
@@ -253,7 +255,6 @@ export function VideoPlayer({
   const localWindow = usePlayerWindow(containerRef);
   const playerWindow = windowMode ?? localWindow;
   const hideTimer=useRef<number>();
-  const [volume,setVolume]=useState(1);
   const tapTimer=useRef<number>();
   const tapZone=useRef(0);
   const callbacks=useRef({onPrevious,onNext,onFullscreen});
@@ -394,7 +395,7 @@ export function VideoPlayer({
       onLoadedData={()=>{if(videoRef.current?.paused && videoRef.current.autoplay)start();}}
       onPlaying={()=>{setSessionActive(true);setPaused(false);setBlocked(false);setBuffering(false);showControls();}}
       onPause={()=>{setPaused(true);setVisible(true);setBuffering(false);}}
-      onWaiting={()=>setBuffering(true)} onVolumeChange={e=>setVolume(e.currentTarget.muted?0:e.currentTarget.volume)}
+      onWaiting={()=>setBuffering(true)}
       onTimeUpdate={e=>setPosition(Math.floor(e.currentTarget.currentTime))}>
       {details?.subtitles.map(track=><track key={track.id} kind="subtitles" label={track.label} data-subtitle-id={track.id} src={mediaApi.subtitleUrl(fileId,track.id)} onLoad={applySubtitles}/>)}
     </video>
@@ -418,6 +419,7 @@ export function VideoPlayer({
         {!live && <input className={styles.seek} type="range" aria-label="Posição do vídeo" min={0} max={duration||1} value={Math.min(position,duration||1)} step=".1" disabled={!duration} onChange={e=>{videoRef.current!.currentTime=Number(e.target.value);}}/>}
         <div className={styles.tools}>
           {live ? <><b className={styles.live}>Ao vivo</b><button onClick={()=>{const v=videoRef.current!,c=liveRef.current!;if(Number.isFinite(v.duration))v.currentTime=Math.max(0,Math.min(v.duration-.1,c.position+(Date.now()-c.receivedAt)/1000));start();}}>Retomar ao vivo</button></> : <small>{formatDuration(position)} / {formatDuration(duration)}</small>}
+          <DeviceVolume media={videoRef}/>
           {extraControls}
           {pipAvailable && <button aria-label="Miniatura (PiP)" onClick={pip}><PlayerIcon name="pip"/></button>}
           <button aria-label={playerWindow.expanded?"Sair do modo janela":"Tela cheia na janela"} title="Tela cheia na janela" aria-pressed={playerWindow.expanded} onClick={playerWindow.toggle}><PlayerIcon name="window"/></button>
@@ -434,7 +436,7 @@ export function VideoPlayer({
           <label>Legenda<select value={subtitle} onChange={(event) => setSubtitle(event.target.value)}>
             <option value="">Desativada</option>{details?.subtitles.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
           </select></label>
-          <button type="button" disabled={!details || uploading} onClick={() => subtitleInputRef.current?.click()}>{uploading ? "Enviando…" : "Carregar SRT/VTT"}</button>
+          <button className="btn subtitle-upload" type="button" disabled={!details || uploading} onClick={() => subtitleInputRef.current?.click()}><UploadIcon size={18}/>{uploading ? "Enviando…" : "Importar legenda"} <small>SRT / VTT</small></button>
           <input ref={subtitleInputRef} type="file" accept=".srt,.vtt" hidden onChange={(event) => {
             const file = event.target.files?.[0]; if (file) void uploadSubtitle(file); event.target.value = "";
           }} />
@@ -444,7 +446,6 @@ export function VideoPlayer({
       <input aria-label="Atraso em segundos" type="number" min="-60" max="60" step=".5" value={delayInput} onChange={e=>{setDelayInput(e.target.value);setDelay(Math.max(-60,Math.min(60,Number(e.target.value)||0)));}} onBlur={()=>setDelayInput(String(delay))}/>
       <button className="btn" onClick={()=>changeDelay(delay+.5)}>+0,5</button></fieldset>
       {!live && <fieldset><legend>Velocidade</legend>{["0.5","0.75","1","1.25","1.5","2"].map(v=><button className="chip" key={v} aria-pressed={speed===v} onClick={()=>setSpeed(v)}>{v.replace(".",",")}×</button>)}</fieldset>}
-      <label>Volume<input type="range" min="0" max="1" step=".05" value={volume} onChange={e=>{videoRef.current!.muted=false;videoRef.current!.volume=Number(e.target.value);}}/></label>
     </div></Sheet>}
   </div>;
 }

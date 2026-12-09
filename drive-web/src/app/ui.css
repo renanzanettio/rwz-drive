@@ -71,7 +71,6 @@ body:has(.upload-pill) .toast {bottom:76px;}
 @media(prefers-reduced-motion:reduce) {.loading-state .mascot-lids {display:none;}}
 @media(max-width:900px) {
  .sheet-menu button[aria-pressed=true] {color:var(--accent);}
- body:has([aria-label="Player de música fixo"]) .drive-fab,body:has([aria-label="Player de música fixo"]) .batch-bar,body:has([aria-label="Player de música fixo"]) .upload-pill {bottom:calc(var(--tabs) + var(--music-height,220px) + 6px);}
 }
 
 body:has(dialog[open]) { overflow:hidden; }
@@ -89,3 +88,24 @@ body:has([data-player-window=true]) {overflow:hidden;}
   @media(min-width:901px) {.sheet {animation:menu-appear 180ms ease-out;}}
 }
 @keyframes menu-appear {from {opacity:0;transform:translateY(4px);} to {opacity:1;transform:translateY(0);}}
+
+
+.device-volume {
+  display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:0 10px;
+  background:#202024; color:var(--text); border:1px solid #424248; border-radius:999px;
+  font:600 12px var(--font-body); pointer-events:auto; white-space:nowrap;
+}
+.device-volume svg {flex:none;color:var(--accent);}
+.device-volume input {width:clamp(52px,7vw,96px);height:36px;margin:0;accent-color:var(--accent);cursor:pointer;}
+.device-volume span {min-width:3ch;font-variant-numeric:tabular-nums;}
+.subtitle-upload {justify-content:flex-start;min-height:44px;}
+.subtitle-upload small {margin-left:auto;color:var(--text-dim);}
+.episode-download {display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;border:1px solid var(--border);color:var(--text-dim);background:var(--surface-2);margin-right:6px;}
+.episode-download:hover {color:var(--accent);border-color:var(--accent-dim);}
+details > summary {display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;}
+details > summary::-webkit-details-marker {display:none;}
+details > summary::after {content:"";flex:none;width:8px;height:8px;margin-inline: auto 4px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform .2s ease;}
+details[open] > summary::after {transform:rotate(225deg);}
+details[open] > :not(summary) {animation:disclosure-in .18s ease-out;}
+@keyframes disclosure-in {from {opacity:0;transform:translateY(-4px);}to {opacity:1;transform:translateY(0);}}
+@media (max-width:500px) {.device-volume {gap:4px;padding:0 7px;}.device-volume input{width:50px;}.device-volume span{display:none;}}

@@ -10,10 +10,11 @@ export function useCinemaProgress(ref:RefObject<HTMLVideoElement>,id:string,live
     if(!id||!v)return;
     const video=v;
     let active=true,started=false,ready=false,ticket:Playback|undefined,sequence=0,lastSent=-1;
+    let marked=false;
     let last={position:0,duration:0,finished:false};
     function sample(){
       if(!ready||!Number.isFinite(video.duration)||video.duration<=0||video.seeking||video.error)return false;
-      last={position:video.currentTime,duration:video.duration,finished:video.ended};
+      last={position:video.currentTime,duration:video.duration,finished:marked||video.ended};
       return true;
     }
     function send(force=false,keepalive=false){
@@ -37,6 +38,8 @@ export function useCinemaProgress(ref:RefObject<HTMLVideoElement>,id:string,live
     }
     const tick=()=>{if(!started&&!video.paused)begin();if(sample())send();};
     const flush=()=>{if(sample())send(true,true);};
+    const finish=()=>{marked=true;flush();};
+    video.addEventListener("rwz-finish",finish);
     const hidden=()=>{if(document.hidden)flush();};
     video.addEventListener("playing",begin);video.addEventListener("loadedmetadata",restore);
     for(const event of ["pause","ended","seeked"])video.addEventListener(event,flush);
@@ -44,6 +47,7 @@ export function useCinemaProgress(ref:RefObject<HTMLVideoElement>,id:string,live
     if(!live||!video.paused)begin();
     return()=>{
       active=false;sample();send(true,true);
+      video.removeEventListener("rwz-finish",finish);
       video.removeEventListener("playing",begin);video.removeEventListener("loadedmetadata",restore);
       for(const event of ["pause","ended","seeked"])video.removeEventListener(event,flush);
       video.removeEventListener("timeupdate",tick);window.removeEventListener("pagehide",flush);document.removeEventListener("visibilitychange",hidden);

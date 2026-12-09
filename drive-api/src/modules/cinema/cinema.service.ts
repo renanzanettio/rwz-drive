@@ -1,3 +1,4 @@
+import {playbackSource} from "../tv/online.service";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
@@ -57,8 +58,10 @@ function destination(item:CinemaItem) {
   return findOrCreateSubfolder(item.owner_id,show,"Temporada "+item.season);
 }
 const reserved=new Map<string,number>();
+const controllers=new WeakMap<Job,AbortController>();
 async function download(item:CinemaItem,job:Job) {
   const owner=item.owner_id,id=uuid(),path=filePath(owner,id),abort=new AbortController();
+  controllers.set(job,abort);
   let committed=false,held=0;
   try {
     db.prepare("INSERT INTO cinema_pending VALUES(?,?,?)").run(id,owner,item.media_key);
@@ -80,9 +83,10 @@ async function download(item:CinemaItem,job:Job) {
       if(extra>0){try{reserve(Math.max(extra,Math.min(1048576,capacity())));}catch(err){return cb(err as Error);}}
       job.bytes+=chunk.length;cb(null,chunk);
     }});
-    await pipeline(source,meter,fs.createWriteStream(path,{flags:"wx"}));
+    await pipeline(source,meter,fs.createWriteStream(path,{flags:"wx"}),{signal:abort.signal});
     const media=await fromFile(path);
     if(!media?.mime.startsWith("video/"))throw new HttpError(415,"O conteúdo recebido não é um arquivo de vídeo reconhecido.");
+    abort.signal.throwIfAborted();
     const file=await finalizeUpload({ownerId:owner,folderId:destination(item),originalName:displayName(item)+"."+media.ext,
       storageName:id,sizeBytes:job.bytes,declaredMimeType:media.mime});
     committed=true;
@@ -108,6 +112,25 @@ export function startImport(item:CinemaItem) {
   jobs.set(jobKey(item),job);void download(item,job).catch(()=>{job.status="error";job.error="Falha ao concluir o download.";});
   return job;
 }
+// A season and a single-file transfer may share the same physical import.
+const consumers=new WeakMap<Job,Set<AbortSignal>>();
+export async function waitForImport(item:CinemaItem,signal:AbortSignal,onProgress?:(state:Job)=>void){
+  signal.throwIfAborted();
+  const job=startImport(item);
+  if(job.status==="done")return;
+  const listeners=consumers.get(job)??new Set<AbortSignal>();
+  consumers.set(job,listeners);listeners.add(signal);onProgress?.(job);
+  function detach(){
+    listeners.delete(signal);
+    if(!listeners.size&&job.status==="downloading")controllers.get(job)?.abort();
+  }
+  signal.addEventListener("abort",detach,{once:true});
+  try{
+    while(job.status==="downloading"&&!signal.aborted)await new Promise(r=>setTimeout(r,200));
+    signal.throwIfAborted();
+    if(status(item).status!=="done")throw new HttpError(502,job.error||"Falha ao salvar vídeo.");
+  }finally{signal.removeEventListener("abort",detach);detach();}
+}
 export function recoverImports(){
   for(const row of db.prepare("SELECT * FROM cinema_pending").all()){
     if(db.prepare("SELECT 1 FROM files WHERE id=? AND owner_id=?").get(row.id,row.owner_id)){
@@ -117,25 +140,28 @@ export function recoverImports(){
   }
 }
 export function sweepCinema(){
-  db.prepare(`DELETE FROM cinema_items WHERE used_at<? AND NOT EXISTS (SELECT 1 FROM tv_online_episodes WHERE item_id=cinema_items.id) AND NOT EXISTS
+  db.prepare(`DELETE FROM cinema_items WHERE used_at<? AND NOT EXISTS (SELECT 1 FROM transfer_jobs WHERE source_id=cinema_items.id AND kind='cinema' AND state<>'done') AND NOT EXISTS (SELECT 1 FROM tv_online_episodes WHERE item_id=cinema_items.id) AND NOT EXISTS
     (SELECT 1 FROM watch_jams WHERE cinema_id=cinema_items.id AND closed_at IS NULL AND expires_at>?)`).run(Date.now()-7*86400000,Date.now());
 }
 
 export async function relayItem(owner:string,id:string,req:Request,res:Response) {
   const item=itemFor(owner,id);
-  try {await relayVideo(item.source,req,res);}
-  catch(error){
-    if(res.destroyed || res.headersSent || !("url" in JSON.parse(item.source)))throw error;
-    const link=db.prepare(`SELECT e.video_id,e.version_name,m.url FROM tv_online_episodes e JOIN tv_online_shows s ON s.id=e.show_id
-      JOIN cinema_manifests m ON m.id=s.provider_id WHERE e.item_id=? AND s.owner_id=?`).get(id,owner);
-    if(!link)throw error;
-    const abort=new AbortController(),stop=()=>abort.abort(),timer=setTimeout(stop,15000);
-    res.once("close",stop);
-    try{
-      const fresh=await resolveEpisode(String(link.url),String(link.video_id),String(link.version_name),abort.signal);
-      if(fresh===item.source)throw error;
-      db.prepare("UPDATE cinema_items SET source=?,used_at=? WHERE id=? AND owner_id=?").run(fresh,Date.now(),id,owner);
-      await relayVideo(fresh,req,res);
-    }finally{clearTimeout(timer);res.off("close",stop);}
+  const link=playbackSource(owner,id);
+  const abort=new AbortController(),stop=()=>abort.abort();
+  res.once("close",stop);
+  async function renew(){
+    const fresh=await resolveEpisode(String(link!.url),String(link!.video_id),String(link!.version_name),AbortSignal.any([abort.signal,AbortSignal.timeout(20000)]));
+    db.prepare("INSERT OR REPLACE INTO tv_resolved_sources VALUES(?,?,?)").run(id,link!.provider,fresh);
+    return fresh;
   }
+  try{
+    const initial=link?.cached?String(link.cached):link?.choice?await renew():item.source;
+    try{await relayVideo(initial,req,res);}
+    catch(error){
+      if(!link||res.destroyed||res.headersSent)throw error;
+      const fresh=await renew();
+      if(fresh===initial)throw error;
+      await relayVideo(fresh,req,res);
+    }
+  }finally{res.off("close",stop);stop();}
 }

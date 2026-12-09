@@ -1,5 +1,6 @@
 "use client";
 import { usePlayerWindow } from "./usePlayerWindow";
+import { DeviceVolume } from "./DeviceVolume";
 import { MusicIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
@@ -34,18 +35,17 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
   const live=!!room.value.live_channel;
   const isAudio=room.value.media_kind==="audio";
   latest.current=room;connected.current=online;sendRef.current=send;
-  const [position,setPosition]=useState(room.value.position_seconds),[duration,setDuration]=useState(0),[draft,setDraft]=useState<number|null>(null),[volume,setVolume]=useState(1),[blocked,setBlocked]=useState(false),[buffering,setBuffering]=useState(false),[error,setError]=useState("");
+  const [position,setPosition]=useState(room.value.position_seconds),[duration,setDuration]=useState(0),[draft,setDraft]=useState<number|null>(null),[blocked,setBlocked]=useState(false),[buffering,setBuffering]=useState(false),[error,setError]=useState("");
   const [subtitle,setSubtitle]=useState(""),[size,setSize]=useState("22"),[color,setColor]=useState("#ffffff"),[delay,setDelay]=useState("0");
   const cues=useRef(new WeakMap<TextTrackCue,{start:number;end:number}>());
   const canControl=room.value.can_control&&online&&!busy;
   useEffect(()=>{
     try{const saved=JSON.parse(localStorage.getItem("rwz-jam-player")??"{}");
-      if(typeof saved.volume==="number"&&saved.volume>=0&&saved.volume<=1)setVolume(saved.volume);
       if(["16","22","30"].includes(saved.size))setSize(saved.size);
       if(["#ffffff","#ffff00","#00ffff"].includes(saved.color))setColor(saved.color);
     }catch{}
   },[]);
-  useEffect(()=>{try{localStorage.setItem("rwz-jam-player",JSON.stringify({volume,size,color}));}catch{}},[volume,size,color]);
+  useEffect(()=>{try{localStorage.setItem("rwz-jam-player",JSON.stringify({size,color}));}catch{}},[size,color]);
   function target(){const state=latest.current;return state.value.position_seconds+(state.value.paused?0:Math.max(0,performance.now()-state.receivedAt)/1000*state.value.playback_rate);}
   function pauseNative(media=videoRef.current){if(media&&!media.paused){ignoredPauses.current++;media.pause();}}
   function synchronize(){
@@ -146,11 +146,10 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
       if(event.altKey||event.metaKey||event.ctrlKey||(event.target as HTMLElement)?.closest("input,button,select,textarea,[role=dialog]"))return;
       if([" ","ArrowLeft","ArrowRight"].includes(event.key))event.preventDefault();
       if(event.key===" ")playPause();if(event.key==="ArrowLeft")seek(-10);if(event.key==="ArrowRight")seek(10);
-      if(event.key.toLowerCase()==="f")void fullscreen();if(event.key.toLowerCase()==="m")setVolume(previous=>previous?0:1);
+      if(event.key.toLowerCase()==="f")void fullscreen();if(event.key.toLowerCase()==="m" && videoRef.current)videoRef.current.muted=!videoRef.current.muted;
     };
     document.addEventListener("keydown",keyboard);return()=>document.removeEventListener("keydown",keyboard);
   },[]);
-  useEffect(()=>{if(videoRef.current)videoRef.current.volume=volume;},[volume]);
   useEffect(()=>{
     if(!isAudio||!videoRef.current)return;
     const media=videoRef.current;
@@ -188,7 +187,7 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
         <button type="button" className="btn" disabled={!canControl} onClick={()=>seek(-10)}>−10s</button><button type="button" className="btn" disabled={!canControl} onClick={()=>seek(10)}>+10s</button>
         </>}
         <span className={styles.time}>{formatDuration(position)} / {formatDuration(duration)}</span>
-        <label className={styles.volume}>Volume<input aria-label="Volume neste aparelho" type="range" min="0" max="1" step="0.05" value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label>
+        <DeviceVolume key={String(isAudio)} media={videoRef}/>
         {isAudio&&!room.value.can_control&&<button type="button" className="btn" onClick={()=>{const value=!locallyPaused.current;locallyPaused.current=value;setLocalPaused(value);if(value)pauseNative();else synchronize();}}>{localPaused?"Retomar escuta":"Pausar neste aparelho"}</button>}
         {!isAudio&&<><button type="button" className="btn" aria-pressed={playerWindow.expanded} onClick={playerWindow.toggle}>{playerWindow.expanded?"Sair do modo janela":"Tela cheia na janela"}</button>
           <button type="button" className="btn" onClick={()=>void fullscreen()}>{immersive?"Sair da tela cheia":"Tela cheia"}</button></>}

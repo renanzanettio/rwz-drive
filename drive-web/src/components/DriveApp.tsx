@@ -1,5 +1,6 @@
 "use client";
 
+import {Downloads} from "./Downloads";
 import { TabBar, viewNames, type MainView } from "./TabBar";
 import { Sheet, ActionMenu, useMobile } from "./Sheet";
 import { writeDriveUrl, closeDriveLevel } from "@/lib/drive-history";
@@ -34,7 +35,7 @@ import {
   SearchIcon,
   PlusIcon,
   MenuDotsIcon,
-  HamburgerIcon, TvIcon, MusicIcon,
+  HamburgerIcon, TvIcon,
   DownloadIcon,
   TrashIcon,
   EditIcon,
@@ -53,8 +54,7 @@ import { MediaPanel } from "./MediaPanel";
 import { TVPanel } from "./TVPanel";
 import { StoragePanel } from "./StoragePanel";
 import { VideoPlayer } from "./VideoPlayer";
-import { MusicProvider } from "./MusicProvider";
-import { MusicPanel } from "./MusicPanel";
+import { Cinema } from "./Cinema";
 
 interface CurrentUser {
   id: string;
@@ -486,6 +486,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   async function handleLogout() {
     try {
       await authApi.logout();
+      localStorage.removeItem("rwz-offline-owner");
     } finally {
       router.push("/login");
       router.refresh();
@@ -501,10 +502,6 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   }
 
   function openFile(file: FileItem) {
-    if(file.mime_type.startsWith("audio/")||file.mime_type==="application/ogg"){
-      setMainView("music");setSearchQuery("");setSearchResults(null);
-      window.dispatchEvent(new CustomEvent("rwz-music-open",{detail:file.id}));return;
-    }
     const kind = fileKind(file.mime_type);
     if (kind === "image" || kind === "video") {
       writeDriveUrl({v:"drive",f:file.folder_id,p:file.id});
@@ -566,7 +563,6 @@ export function DriveApp({ user }: { user: CurrentUser }) {
   const isEmpty = !folderError && !loading && visibleFolders.length === 0 && visibleFiles.length === 0;
 
   return (
-    <MusicProvider key={impersonating?.userId??user.id} scope={impersonating?.userId??user.id}>
     <div className={styles.shell}>
       <aside className={styles.sidebar}>
         <div className={styles.brand}>
@@ -640,14 +636,15 @@ export function DriveApp({ user }: { user: CurrentUser }) {
               setSearchResults(null);
             }}
           >
-            <VideoIcon size={16} /> Assistir
+            <VideoIcon size={16} /> Acervo local
+          </button>
+          <button className={`${styles.navItem} ${mainView === "online" ? styles.navItemActive : ""}`} onClick={()=>{setMainView("online");setSearchQuery("");setSearchResults(null);}}>
+            <GridIcon size={16} /> Assistir online
           </button>
           <button className={`${styles.navItem} ${mainView === "tv" ? styles.navItemActive : ""}`} onClick={openTV}>
             <TvIcon size={16} /> Modo TV
           </button>
-          <button className={`${styles.navItem} ${mainView === "music" ? styles.navItemActive : ""}`} onClick={()=>{setMainView("music");setSearchQuery("");setSearchResults(null);}}>
-            <MusicIcon size={16} /> Músicas
-          </button>
+          <button className={`${styles.navItem} ${mainView==="downloads"?styles.navItemActive:""}`} onClick={()=>setMainView("downloads")}><FolderIcon size={16}/> Downloads</button>
           <button className={`${styles.navItem} ${mainView === "storage" ? styles.navItemActive : ""}`}
             onClick={() => { setMainView("storage"); }}>
             <FolderIcon size={16} /> Espaço por pasta
@@ -701,21 +698,21 @@ export function DriveApp({ user }: { user: CurrentUser }) {
       <div className={styles.main}>
         <div className={styles.topbar}>
           <strong className="mobile-only mobile-title">{viewNames[mainView]}</strong><div id="view-actions" className="mobile-only"/>
-          {(mainView==="drive"||mainView==="music"||mainView==="media") && <button className="mobile-only btn-icon" aria-label="Buscar" onClick={() => {setSearchOpen(true);requestAnimationFrame(()=>searchInput.current?.focus());}}><SearchIcon/></button>}
-          <div className={styles.searchWrap} data-open={searchOpen}>
+          {(mainView==="drive"||mainView==="media") && <button className="mobile-only btn-icon" aria-label="Buscar" onClick={() => {setSearchOpen(true);requestAnimationFrame(()=>searchInput.current?.focus());}}><SearchIcon/></button>}
+          {mainView!=="online" && <div className={styles.searchWrap} data-open={searchOpen}>
             {searchOpen && <button className="btn-icon" aria-label="Fechar busca" onClick={()=>{setSearchOpen(false);void handleSearch("");}}><CloseIcon/></button>}
             <span className={styles.searchIcon}>
               <SearchIcon size={16} />
             </span>
             <input
               ref={searchInput} onKeyDown={e=>{if(e.key==="Escape"){setSearchOpen(false);void handleSearch("");}}} aria-label="Buscar" className={styles.searchInput}
-              placeholder={mainView === "media" ? "Buscar séries, filmes e episódios..." : mainView === "music" ? "Buscar músicas, artistas e álbuns..." : "Buscar arquivos e pastas..."}
+              placeholder={mainView === "media" ? "Buscar séries, filmes e episódios..." : "Buscar arquivos e pastas..."}
               value={searchQuery}
               onChange={(e) => handleSearch(e.target.value)}
             />
-          </div>
+          </div>}
 
-          <div data-drive-menu className={styles.userMenu}>
+          <div data-drive-menu className={styles.userMenu} style={{marginLeft:"auto"}}>
             <button aria-label="Menu da conta" aria-expanded={userMenuOpen} className={styles.userAvatar} onClick={() => setUserMenuOpen((v) => !v)}>
               {user.username.slice(0, 2).toUpperCase()}
             </button>
@@ -739,7 +736,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
         >
           {mainView === "shares" ? (
             <SharesPanel notify={notify} />
-          ) : mainView === "users" ? (
+          ) : mainView === "downloads" ? <Downloads/> : mainView === "users" ? (
             <UsersPanel notify={notify} onViewAsUser={viewAsUser} />
           ) : mainView === "media" ? (
             <MediaPanel key={impersonating?.userId ?? user.id} query={searchQuery} onOpenFolder={openMediaFolder} onOpenTV={openTV} />
@@ -747,8 +744,8 @@ export function DriveApp({ user }: { user: CurrentUser }) {
             <TVPanel key={impersonating?.userId ?? user.id} />
           ) : mainView === "storage" ? (
             <StoragePanel key={impersonating?.userId ?? user.id} onOpenFolder={openMediaFolder} />
-          ) : mainView === "music" ? (
-            <MusicPanel query={searchQuery} onOpenDrive={()=>{setMainView("drive");setSearchQuery("");setSearchResults(null);void loadFolder(currentFolderId);}} onOpenFolder={openMediaFolder}/>
+          ) : mainView === "online" ? (
+            <Cinema key={impersonating?.userId ?? user.id}/>
           ) : (
             <>
           <input
@@ -1147,7 +1144,7 @@ export function DriveApp({ user }: { user: CurrentUser }) {
       {mobile && <TabBar view={mainView} more={sheet==="more"} onMore={()=>setSheet("more")} navigate={view=>{setMainView(view);setSearchQuery("");setSearchResults(null);}}/>}
       {mobile && mainView==="drive" && !selectionMode && <button className="drive-fab" aria-label="Novo" onClick={()=>setSheet("new")}><PlusIcon size={26}/></button>}
       {sheet==="more" && <Sheet title="Mais" onClose={()=>setSheet(null)}><div className="sheet-menu">
-        {(["storage","shares",...(user.role==="admin"?["users" as const]:[])] as const).map(v=><button key={v} onClick={()=>setMainView(v)}>{viewNames[v]}</button>)}
+        {(["downloads","storage","shares",...(user.role==="admin"?["users" as const]:[])] as const).map(v=><button key={v} onClick={()=>setMainView(v)}>{viewNames[v]}</button>)}
         {impersonating && <p>Vendo como {impersonating.username} <button className="btn" onClick={stopImpersonating}>Voltar ao meu Drive</button></p>}
         {usage && <p>Armazenamento · {formatBytes(usage.usedBytes)} de {formatBytes(usage.quotaBytes)}<progress value={usagePct} max={100}/></p>}
         <button onClick={handleLogout}>Sair</button></div></Sheet>}
@@ -1178,6 +1175,5 @@ export function DriveApp({ user }: { user: CurrentUser }) {
         </Sheet>
       )}
     </div>
-    </MusicProvider>
   );
 }

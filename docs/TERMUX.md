@@ -108,14 +108,6 @@ no PC (Windows/Linux/Mac) e rodar o `server.js` gerado direto no Termux com
 fazendo na prática — a diferença é copiar a pasta certa e rodar do jeito
 certo.
 
-Nota sobre deploy no mobile:
-Caso o build do drive-web seja executado no PC e posteriormente enviado para o mobile, e os estilos não sejam carregados corretamente, é necessário copiar:
-
-.next/static/ → .next/standalone/.next/static/
-public/ → .next/standalone/public/
-
-Isso é necessário porque o build standalone do Next.js não inclui automaticamente esses arquivos no diretório standalone.
-
 **No PC:**
 
 ```bash
@@ -125,27 +117,7 @@ npm install
 npm run build
 ```
 
-Isso gera:
-
-```
-drive-web/.next/standalone/     ← server.js + node_modules mínimo
-drive-web/.next/static/         ← assets estáticos (JS/CSS do build)
-```
-
-**Copie para o celular** (via FileZilla, `scp`, `rsync`, o que preferir) a
-estrutura final:
-
-```
-~/rwz-drive/drive-web/.next/standalone/    (tudo que está dentro dessa pasta no PC)
-~/rwz-drive/drive-web/.next/standalone/.next/static/   ← copiar o conteúdo de .next/static do PC pra cá
-```
-
-Ou seja: o `server.js` fica em `drive-web/.next/standalone/server.js`, e a
-pasta `static/` do build precisa ser colocada *dentro* de
-`drive-web/.next/standalone/.next/static/` (o Next.js não inclui isso
-automaticamente no standalone — é o único passo manual). Se algum dia
-adicionarem uma pasta `drive-web/public/`, ela também precisa ser copiada
-para dentro de `drive-web/.next/standalone/public/`.
+O comando monta `drive-web/.next/standalone/` com o servidor, os arquivos estáticos e a página offline. Copie a pasta inteira para `~/rwz-drive/drive-web/.next/standalone/` no celular, incluindo a subpasta oculta `.next/`.
 
 **No celular**, não precisa rodar `npm install` nem `npm run build` para o
 `drive-web` — o `ecosystem.config.js` já aponta para
@@ -258,3 +230,11 @@ Em **Cinema**, abra a série, escolha a temporada em **Download da temporada** e
 Em **Seu histórico**, abra um título para continuar de onde parou. A conta guarda o ponto do filme e marca os episódios que você terminou por streaming. O canal de TV continua seguindo seu relógio ao vivo.
 
 Para montar uma grade online, abra uma série no Cinema, selecione as temporadas desejadas e clique em **Disponibilizar no Modo TV**. A primeira preparação lê as durações. Repita para as outras séries, abra **Modo TV** e crie ou edite o canal. Selecione os títulos marcados como Cinema e escolha a ordem. Os vídeos passam pela fonte configurada, sem ocupar a coleção do Drive. O botão **Jam do canal** usa a mesma programação. A disponibilidade da transmissão depende da fonte e, para torrents, do servidor de streaming e dos pares.
+
+### Downloads, modo offline
+
+Abra **Downloads** na barra lateral ou em **Mais** no celular. A fila do servidor guarda transferências de filmes e episódios agrupados por série. Fechar a aba permite que a API continue trabalhando. Se a API reiniciar, ela tenta novamente os arquivos interrompidos desde o início. Em Downloads é possível cancelar transferências na fila ou em andamento e repetir itens cancelados ou com falha.
+
+Para levar um filme ou episódio em uma viagem, toque em **Baixar no aparelho** e confirme na tela **Neste aparelho**. Use HTTPS e aguarde a confirmação antes de fechar essa tela. O RWZ usa o armazenamento privado do navegador e registra uma tela de reprodução offline. Abra o mesmo endereço do RWZ com o mesmo navegador ou app instalado durante a viagem. A posição da reprodução offline fica nesse aparelho. Limpar os dados do site remove as cópias.
+
+Em **Assistir online**, use **Manifest deste vídeo** para continuar pelo mesmo identificador de episódio em outra fonte salva. No Modo TV, use **Fonte desta série** abaixo da programação atual. A troca vale para a série naquela grade e mantém o horário do canal. Prefira edições com duração semelhante.

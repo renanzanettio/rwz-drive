@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { DriveViewLink } from "./DriveViewLink";
 import {useEffect,useRef,useState} from "react";
 import {addon,api,apiUrl,enc,playable,type Episode,type Meta,type Saved,type Stream} from "@/lib/cinema";
 import {tvApi} from "@/lib/api-client";
@@ -55,13 +55,13 @@ export function CinemaTVSeries({meta,episodes,source,catalog,version}:{meta:Meta
     finally{if(active.current===controller){active.current=null;if(!signal.aborted)setBusy(false);}}
   }
   function cancel(){active.current?.abort();active.current=null;setBusy(false);setStatus("Preparação interrompida. Os episódios já preparados ficam disponíveis no Modo TV.");setReady(true);}
-  return <section className={css.tvSeries}><h3>Modo TV</h3>
+  return <details className={css.tvSeries}><summary>Programação do Modo TV</summary><div>
     <label>Episódios para a grade<select disabled={busy} value={season} onChange={e=>{setSeason(e.target.value);setStatus("");setReady(false);setMissing([]);}}>
       <option value="all">Todas as temporadas</option>{[...new Set(episodes.map(e=>e.season??0))].map(s=><option key={s} value={s}>{s===0?"Especiais":"Temporada "+s}</option>)}</select></label>
     <div className={css.actions}><button className="btn" disabled={busy} onClick={()=>void prepare()}>Disponibilizar no Modo TV</button>
     {busy&&<button className="btn" onClick={cancel}>Parar preparação</button>}
-    {ready&&<Link href="/drive?v=tv">Abrir Modo TV</Link>}</div>
+    {ready&&<DriveViewLink view="tv">Abrir Modo TV</DriveViewLink>}</div>
     {status&&<p role="status">{status}</p>}
     {missing.length>0&&<details><summary>{missing.length===1?"1 episódio indisponível":missing.length+" episódios indisponíveis"}</summary><ul>{missing.map((m,i)=><li key={i}>{m}</li>)}</ul></details>}
-  </section>;
+  </div></details>;
 }

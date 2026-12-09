@@ -8,7 +8,7 @@ import { getMediaCatalog } from "../media/media.service";
 import { itemFor,displayName } from "../cinema/cinema.service";
 import { getChannel } from "../tv/tv.service";
 import { videoDetails } from "../media/media-settings.service";
-import { getMusicCatalog, getPlaylist, isAudio, updateTrack } from "../music/music.service";
+import { isAudio, updateTrack } from "../music/music.service";
 
 interface Program { id: string; title: string; show: string; duration: number | null; artist?:string; album?:string }
 export interface Jam {
@@ -112,22 +112,13 @@ export function createJam(owner: string, hostUser: string, body: any) {
   }
   if (typeof body.file_id !== "string") throw new HttpError(400,"Escolha um vídeo.");
   const file = getOwnedFileOrThrow(body.file_id,owner);
-  const audio=isAudio(file.mime_type);
-  if (!audio&&!file.mime_type.startsWith("video/")) throw new HttpError(400,"Escolha um vídeo ou uma música.");
-  const title = audio?undefined:getMediaCatalog(owner).titles.find((t) => t.seasons.some((s) => s.episodes.some((e) => e.id===file.id)));
-  let items: Program[] = title ? title.seasons.flatMap((s) => s.episodes.map((e) => ({id:e.id,title:e.title,show:title.name,duration:e.duration_seconds})))
+  if (!file.mime_type.startsWith("video/")) throw new HttpError(400,"Escolha um vídeo.");
+  const title = getMediaCatalog(owner).titles.find((t) => t.seasons.some((s) => s.episodes.some((e) => e.id===file.id)));
+  const items: Program[] = title ? title.seasons.flatMap((s) => s.episodes.map((e) => ({id:e.id,title:e.title,show:title.name,duration:e.duration_seconds})))
     : [{id:file.id,title:file.original_name.replace(/\.[^.]+$/,""),show:"",duration:videoDetails(owner,file.id).duration_seconds}];
-  let roomName=title?.name??items[0].title;
-  if(audio){
-    const music=getMusicCatalog(owner);
-    const selected=body.playlist_id===undefined?null:getPlaylist(owner,typeof body.playlist_id==="string"?body.playlist_id:"");
-    const ids=selected?.file_ids??body.file_ids??[file.id];
-    if(!Array.isArray(ids)||!ids.length||ids.length>500||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string")||!ids.includes(file.id))throw new HttpError(400,"Escolha uma fila de até 500 músicas, incluindo a faixa atual.");
-    items=ids.map((id:string)=>{const track=music.tracks.find(t=>t.id===id);if(!track)throw new HttpError(403,"Música fora do seu Drive.");return{id:track.id,title:track.title,show:track.album,artist:track.artist,album:track.album,duration:track.duration_seconds};});
-    roomName=selected?.name??(items.length>1?"Fila de músicas":items[0].title);
-  }else if(body.playlist_id!==undefined||body.file_ids!==undefined)throw new HttpError(400,"Playlists são usadas nas Jams de música.");
+  const roomName=title?.name??items[0].title;
   if (items.length>500) throw new HttpError(400,"Use até 500 itens por Jam.");
-  const checkpoint = audio?null:getProgress(file.id,owner);
+  const checkpoint = getProgress(file.id,owner);
   let position = checkpoint?.completed_at ? 0 : checkpoint?.position_seconds ?? 0;
   if (body.position_seconds !== undefined) {
     if (typeof body.position_seconds!=="number" || !Number.isFinite(body.position_seconds) || body.position_seconds<0 || body.position_seconds>86400) throw new HttpError(400,"Posição inválida.");
@@ -137,7 +128,7 @@ export function createJam(owner: string, hostUser: string, body: any) {
   position=Math.min(position,duration??86400);
   const now=Date.now(), token=randomBytes(32).toString("hex");
   db.prepare(`INSERT INTO watch_jams(id,token,owner_id,host_user_id,name,playlist_json,file_id,position_seconds,anchored_at,guests_control,created_at,expires_at,media_kind)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(uuid(),token,owner,hostUser,roomName,JSON.stringify(items),file.id,position,now,Number(body.guests_control??false),now,now+12*3600000,audio?"audio":"video");
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(uuid(),token,owner,hostUser,roomName,JSON.stringify(items),file.id,position,now,Number(body.guests_control??false),now,now+12*3600000,"video");
   return {token};
 }
 export function listJams(host: string) {

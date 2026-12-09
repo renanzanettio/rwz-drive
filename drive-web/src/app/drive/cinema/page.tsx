@@ -1,2 +1,5 @@
-import { Cinema } from "@/components/Cinema";
-export default function CinemaPage(){return <Cinema/>;}
+import { redirect } from "next/navigation";
+
+export default function CinemaPage() {
+  redirect("/drive?v=online");
+}

@@ -27,10 +27,10 @@ export function CinemaSeasonSave({episodes,meta,source,catalog,version}:{episode
       if(revision===generation.current)setBatch(state);
     }catch(e){setError(e instanceof Error?e.message:"Não foi possível iniciar a temporada.");}finally{setSending(false);}
   }
-  return <section className={css.tvSeries}><h3>Download da temporada</h3><label>Temporada para salvar<select disabled={sending} value={season} onChange={e=>{generation.current++;setBatch(null);setSeason(+e.target.value);}}>
+  return <details className={css.tvSeries}><summary>Salvar temporada no Drive</summary><div><label>Temporada para salvar<select disabled={sending} value={season} onChange={e=>{generation.current++;setBatch(null);setSeason(+e.target.value);}}>
     {seasons.map(n=><option key={n} value={n}>{n?"Temporada "+n:"Especiais"}</option>)}</select></label>
     <button className="btn" disabled={sending||running} onClick={()=>void save()}>{running?"Salvando temporada…":batch?.failures.length?"Tentar episódios pendentes":"Salvar temporada no Drive"}</button>
     {!!batch?.total&&<p role="status">{batch.ready} de {batch.total} salvos{running?" · O download continua se você fechar a página.":""}</p>}
     {!!batch?.failures.length&&<details><summary>Episódios que faltaram ({batch.failures.length})</summary><ul>{batch.failures.map(f=><li key={f.id}>{episodes.find(e=>e.id===f.id)?.title??f.id} · {f.error}</li>)}</ul></details>}
-    {error&&<p role="alert">{error}</p>}</section>;
+    {error&&<p role="alert">{error}</p>}</div></details>;
 }

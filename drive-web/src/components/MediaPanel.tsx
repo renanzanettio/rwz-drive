@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, filesApi, mediaApi, type MediaCatalog, type MediaEpisode, type MediaTitle, type WatchProgress } from "@/lib/api-client";
 import { writeDriveUrl, closeDriveLevel } from "@/lib/drive-history";
 import { formatDuration } from "@/lib/format";
-import Link from "next/link";
 import { Sheet, ActionMenu, PanelHeader } from "./Sheet";
 import { Mascot, Loading } from "./Logo";
 import { FolderIcon, MenuDotsIcon, CheckIcon, StarIcon } from "./icons";
@@ -12,6 +11,7 @@ import { DrivePicker } from "./DrivePicker";
 import { MediaEditor } from "./MediaEditor";
 import dialogs from "./MediaDialogs.module.css";
 import { usePlayerWindow } from "./usePlayerWindow";
+import {OfflineLink} from "./Offline";
 import { VideoPlayer } from "./VideoPlayer";
 import { CreateJamButton, MyJamsButton } from "./JamActions";
 import styles from "./MediaPanel.module.css";
@@ -29,10 +29,16 @@ function CoverFallback({ name }: {name:string}) {
   return <div className={styles.coverFallback} style={{backgroundColor:"hsl("+hue+" 35% 22%)"}} aria-hidden="true"><b>{Array.from(name)[0]}</b><Mascot size={44}/></div>;
 }
 
+function episodeNumbers(title:MediaTitle,episode:MediaEpisode){
+  if(title.kind!=="series")return;
+  for(const [index,season] of title.seasons.entries()){
+    const at=season.episodes.findIndex(e=>e.id===episode.id);
+    if(at>=0)return {series:title.id,season:index+1,episode:at+1};
+  }
+}
 function episodeCode(title:MediaTitle, episode:MediaEpisode) {
-  if(title.kind==="movie") return "";
-  const s=title.seasons.findIndex(season=>season.episodes.some(e=>e.id===episode.id));
-  return s<0?"":"T"+(s+1)+" E"+(title.seasons[s].episodes.findIndex(e=>e.id===episode.id)+1);
+  const info=episodeNumbers(title,episode);
+  return info?"T"+info.season+" E"+info.episode:"";
 }
 
 function Carousel({ title, wide=false, children }: {title:string;wide?:boolean;children:React.ReactNode}) {
@@ -319,7 +325,7 @@ export function MediaPanel({
   </div>;
   function chooseSeason(id:string){setSeasonId(id);writeDriveUrl({s:id},true);setMenu(null);}
   return <div ref={panelRef} className={styles.panel}>
-    {!selected && <PanelHeader title="Assistir" className={styles.heading}><Link className="btn" href="/drive/cinema">Cinema</Link><div className={styles.menuAnchor}>
+    {!selected && <PanelHeader title="Acervo local" className={styles.heading}><div className={styles.menuAnchor}>
       <button className="btn-icon" aria-label="Opções da coleção" aria-expanded={menu==="home"} onClick={()=>setMenu(menu==="home"?null:"home")}><MenuDotsIcon/></button>
       {menu==="home" && <ActionMenu title="Coleção" onClose={()=>setMenu(null)}>
         <button onClick={()=>{setMenu(null);setSourcePicker(true);}}>Adicionar pasta</button>
@@ -328,7 +334,7 @@ export function MediaPanel({
     </div></PanelHeader>}
     {error && <p role="alert" className={styles.error}><Mascot glyph="alert" size={40}/>{error}</p>}
     {!catalog && (busy ? <Loading label="Carregando coleção"/> : <button className="btn" onClick={()=>void reload()}>Atualizar coleção</button>)}
-    {playing && selected ? <section className={styles.watch}>
+    {playing && selected ? <section className={styles.watch}><OfflineLink series={selected.kind==="series"?{id:selected.id,name:selected.name}:undefined} src={filesApi.streamUrl(playing.id)} title={[selected.name,episodeCode(selected,playing),playing.title].filter(Boolean).join(" · ")}/>
       <div ref={playerFrame} data-player-window={windowMode.expanded} className={styles.playerFrame}>
         <VideoPlayer windowMode={windowMode} key={playing.id} fileId={playing.id} title={playing.title}
           className={styles.video} onProgress={applyProgress}
@@ -385,6 +391,7 @@ export function MediaPanel({
             aria-pressed={!!episode.watch_completed_at} onClick={() => void toggleWatched(episode)}>
             {updatingId === episode.id ? <span className="spinner"/> : <CheckIcon/>}
           </button>
+          <OfflineLink compact series={{id:selected.id,name:selected.name}} src={filesApi.streamUrl(episode.id)} title={[selected.name,episodeCode(selected,episode),episode.title].join(" · ")}/>
         </li>)}
       </ol></>}
     </section> : catalog && <>

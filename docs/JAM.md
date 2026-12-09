@@ -1,6 +1,5 @@
 # Assistir com amigos: Jam
 
-Para playlists, Jam de áudio e reprodução em segundo plano no celular, consulte [Músicas](MUSICAS.md).
 
 A Jam é uma sala temporária do RWZ Drive. Cada participante recebe o vídeo diretamente do seu servidor; os comandos e o relógio da reprodução são compartilhados. Não é necessário transmitir a tela nem instalar outro aplicativo.
 

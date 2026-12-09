@@ -1,5 +1,5 @@
 "use client";
-import { Loading } from "./Logo";
+import { Loading, Logo } from "./Logo";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { jamApi, type JamCommand, type JamState } from "@/lib/jam-api";
@@ -118,7 +118,7 @@ export function JamRoom({token}:{token:string}){
   const state=room?.value;
   const invitation=typeof window!=="undefined"?window.location.origin+"/jam/"+token:"";
   return <main className={styles.page}>
-    <header className={styles.header}><a className={styles.brand} href="/drive"><span>RWZ</span> Drive <b>Jam</b></a>
+    <header className={styles.header}><a className={styles.brand} href="/drive"><Logo size={44}/><span className="wordmark">rwz drive</span> <b>Jam</b></a>
       {state&&!terminal&&<div className={styles.headerActions}><span className={online?styles.connected:styles.disconnected} role="status">{online?"Sala conectada":"Reconectando…"}</span><button type="button" className="btn" onClick={()=>void leave()}>Sair da Jam</button></div>}
     </header>
     {loading?<Loading label="Abrindo convite"/>:terminal?<section className={styles.entry}><h1>{terminal}</h1><a className="btn" href="/drive">Voltar ao Drive</a></section>:!secret?<section className={styles.entry}>

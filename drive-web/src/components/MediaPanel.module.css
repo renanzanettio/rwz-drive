@@ -168,3 +168,6 @@
 .nextArt b {font-size:20px;}
 .nextArt svg {width:18px;height:18px;}
 .seasonName {font:600 13px var(--font-body);color:var(--text-dim);}
+.detailHero:has([aria-expanded="true"]) {z-index:20;}
+.episode .watchedButton {margin:0 3px;}
+.episodePlay {flex:1;}

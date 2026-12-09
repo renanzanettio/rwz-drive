@@ -1,7 +1,6 @@
 .page { min-height:100vh; min-height:100dvh; background:var(--bg); color:var(--text); padding:0 32px 48px; }
 .header { display:flex; align-items:center; justify-content:space-between; gap:20px; min-height:84px; border-bottom:1px solid var(--border); margin-bottom:32px; }
 .brand { display:flex;align-items:center;gap:9px;color:var(--text);font-weight:600;text-decoration:none; }
-.brand span { display:grid;place-items:center;width:36px;height:36px;border-radius:12px;background:var(--accent);color:var(--on-accent);font:600 12px var(--font-body); }
 .brand b { color:var(--accent);border-left:1px solid var(--border);padding-left:12px;margin-left:6px; }
 .headerActions,.titleRow,.transport,.extraControls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .headerActions { justify-content:flex-end; }.connected,.disconnected { font-size:12px;color:var(--accent); }.disconnected{color:var(--warning);}

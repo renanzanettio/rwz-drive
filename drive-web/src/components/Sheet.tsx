@@ -15,7 +15,7 @@ export function useMobile() {
   return mobile;
 }
 
-export function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Sheet({ title, children, onClose, className="" }: { className?:string; title: string; children: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -24,9 +24,9 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
     return () => { dialog.close(); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
   }, []);
   return createPortal(<dialog ref={ref} className="sheet-backdrop" aria-modal="true" aria-label={title}
-    onCancel={event => { event.preventDefault(); onClose(); }}
+    onCancel={event => { event.stopPropagation(); event.preventDefault(); if(event.target===event.currentTarget)onClose(); }}
     onClick={event => { event.stopPropagation(); if (event.target === ref.current) onClose(); }}>
-    <section className="sheet"><header><h2>{title}</h2><button className="btn-icon" aria-label="Fechar" onClick={onClose}><CloseIcon /></button></header>{children}</section>
+    <section className={"sheet "+className}><header><h2>{title}</h2><button className="btn-icon" aria-label="Fechar" onClick={onClose}><CloseIcon /></button></header>{children}</section>
   </dialog>, document.fullscreenElement ?? document.body);
 }
 

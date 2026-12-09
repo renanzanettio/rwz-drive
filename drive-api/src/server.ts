@@ -4,6 +4,7 @@ import { runMigrations, db } from "./db";
 import { deleteExpiredSessions } from "./services/session.service";
 import { sweepExpiredShares, deleteExpiredPublicSessions } from "./modules/shares/shares.service";
 import { recoverJams } from "./modules/jam/jam.service";
+import {resumeTransfers,clearExpiredAudio} from "./modules/cinema/transfers";
 import {resumeSeasons} from "./modules/cinema/seasons";
 import { recoverImports,sweepCinema } from "./modules/cinema/cinema.service";
 import { closeJamConnections } from "./modules/jam/jam.routes";
@@ -11,6 +12,8 @@ import { closeJamConnections } from "./modules/jam/jam.routes";
 runMigrations();
 recoverJams();
 recoverImports();
+clearExpiredAudio();
+resumeTransfers();
 resumeSeasons();
 sweepCinema();
 
@@ -24,6 +27,7 @@ const server = app.listen(env.port, "127.0.0.1", () => {
 // — o acesso em si já é bloqueado na hora, independente deste timer; ver
 // getEffectivePermissions em shares.service.ts).
 const cleanupInterval = setInterval(() => {
+  clearExpiredAudio();
   sweepCinema();
   const removed = deleteExpiredSessions();
   if (removed > 0) {

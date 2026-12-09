@@ -22,7 +22,7 @@ async function request<T>(path:string,init:RequestInit={},secret?:string):Promis
   return res.json();
 }
 export const jamApi={
-  create:(file:string,guestsControl:boolean,position?:number,music?:{playlist_id?:string;file_ids?:string[]})=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({file_id:file,guests_control:guestsControl,position_seconds:position,...music})}),
+  create:(file:string,guestsControl:boolean,position?:number)=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({file_id:file,guests_control:guestsControl,position_seconds:position})}),
   createExternal:(id:string,guests:boolean,position:number)=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({cinema_id:id,guests_control:guests,position_seconds:position})}),
   createChannel:(channelId:string)=>request<{token:string}>(withImpersonation("/rooms"),{method:"POST",body:JSON.stringify({channel_id:channelId})}),
   list:()=>request<{rooms:{token:string;name:string;expires_at:number}[]}>("/rooms"),
