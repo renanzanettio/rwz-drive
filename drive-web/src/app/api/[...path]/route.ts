@@ -42,6 +42,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
 
   const apiResponse = await fetch(targetUrl, {
     method: req.method,
+    // Interrompa a leitura na API quando o cliente cancelar um vídeo ou sair da sala.
+    // O sinal também evita que o Next duplique o corpo das respostas longas.
+    signal: hasBody ? undefined : req.signal,
     headers,
     body: hasBody ? req.body : undefined,
     // Necessário no runtime Node (undici) para permitir corpo em streaming.

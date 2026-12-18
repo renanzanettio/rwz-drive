@@ -15,6 +15,18 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
   const flushProgress=useRef<()=>void>(()=>{});
   const changing=useRef(false),locallyPaused=useRef(false);
   const ignoredPauses=useRef(0);
+  const pendingJump=useRef<{to:number;timer:number}|null>(null);
+  const [jumpPreview,setJumpPreview]=useState<number|null>(null);
+  const lastSeek=useRef({revision:-1,at:-Infinity});
+  function cancelJump(){
+    if(pendingJump.current)window.clearTimeout(pendingJump.current.timer);
+    pendingJump.current=null;
+    setJumpPreview(null);
+  }
+  useEffect(()=>{
+    cancelJump();
+    return ()=>{if(pendingJump.current)window.clearTimeout(pendingJump.current.timer);pendingJump.current=null;};
+  },[room.value.file_id,room.value.revision,online,busy]);
   const [localPaused,setLocalPaused]=useState(false);
   const playerWindow=usePlayerWindow(container);
   const [idle,setIdle]=useState(false);
@@ -53,7 +65,14 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
     if(!video||video.readyState<1)return;
     if(!connected.current||locallyPaused.current){pauseNative(video);return;}
     const desired=Math.min(video.duration,target()),difference=desired-video.currentTime;
-    if(Number.isFinite(desired)&&Math.abs(difference)>(state.paused?0.06:0.7))video.currentTime=Math.max(0,desired);
+    // Enquanto um trecho carrega, evite reiniciar a leitura a cada 250 ms.
+    // Um novo comando da sala continua tendo prioridade.
+    const inFlight=lastSeek.current.revision===state.revision &&
+      (video.seeking || (video.readyState<3 && performance.now()-lastSeek.current.at<5000));
+    if(!inFlight&&Number.isFinite(desired)&&Math.abs(difference)>(state.paused?0.06:0.7)){
+      lastSeek.current={revision:state.revision,at:performance.now()};
+      video.currentTime=Math.max(0,desired);
+    }
     video.playbackRate=state.playback_rate*(state.paused||Math.abs(difference)<0.12||Math.abs(difference)>0.7?1:difference>0?1.04:0.96);
     if(state.paused){pauseNative(video);}
     else if(video.paused&&desired<video.duration-0.05){void video.play().then(()=>setBlocked(false)).catch(()=>setBlocked(true));}
@@ -61,6 +80,7 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
   }
   useEffect(()=>{
     const video=videoRef.current!;
+    lastSeek.current={revision:-1,at:-Infinity};
     changing.current=true;setSubtitle("");setBlocked(false);setBuffering(false);setError("");setDuration(0);setDraft(null);
     const loaded=()=>{
       ignoredPauses.current=0;
@@ -139,7 +159,20 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
   }
   function seek(seconds:number){
     const video=videoRef.current,state=latest.current.value;
-    if(video&&state.can_control&&connected.current)void sendRef.current({action:"seek",position_seconds:Math.max(0,Math.min(video.duration,video.currentTime+seconds))});
+    if(!video||!Number.isFinite(video.duration)||!state.can_control||!connected.current)return;
+    // Some os toques rápidos e envie apenas o destino final para todos.
+    const previous=pendingJump.current;
+    if(previous)window.clearTimeout(previous.timer);
+    const to=Math.max(0,Math.min(video.duration,(previous?.to??video.currentTime)+seconds));
+    setJumpPreview(to);
+    const timer=window.setTimeout(()=>{
+      cancelJump();
+      const now=latest.current.value;
+      if(connected.current&&now.can_control&&now.file_id===state.file_id&&now.revision===state.revision){
+        void sendRef.current({action:"seek",position_seconds:to});
+      }
+    },320);
+    pendingJump.current={to,timer};
   }
   useEffect(()=>{
     const keyboard=(event:KeyboardEvent)=>{
@@ -186,17 +219,23 @@ export function JamPlayer({room,token,secret,online,busy,send}:{room:TimedJam;to
         <button type="button" className="btn btn-primary" disabled={!canControl} onClick={playPause}>{room.value.paused?"Reproduzir":"Pausar"}</button>
         <button type="button" className="btn" disabled={!canControl} onClick={()=>seek(-10)}>−10s</button><button type="button" className="btn" disabled={!canControl} onClick={()=>seek(10)}>+10s</button>
         </>}
-        <span className={styles.time}>{formatDuration(position)} / {formatDuration(duration)}</span>
+        <span className={styles.time}>{formatDuration(jumpPreview??position)} / {formatDuration(duration)}</span>
         <DeviceVolume key={String(isAudio)} media={videoRef}/>
         {isAudio&&!room.value.can_control&&<button type="button" className="btn" onClick={()=>{const value=!locallyPaused.current;locallyPaused.current=value;setLocalPaused(value);if(value)pauseNative();else synchronize();}}>{localPaused?"Retomar escuta":"Pausar neste aparelho"}</button>}
         {!isAudio&&<><button type="button" className="btn" aria-pressed={playerWindow.expanded} onClick={playerWindow.toggle}>{playerWindow.expanded?"Sair do modo janela":"Tela cheia na janela"}</button>
           <button type="button" className="btn" onClick={()=>void fullscreen()}>{immersive?"Sair da tela cheia":"Tela cheia"}</button></>}
       </div>
-      {!live && <div className={styles.timeline}><input type="range" aria-label={isAudio?"Posição da música na Jam":"Posição do vídeo na Jam"} min="0" max={duration||1} step="0.1" value={Math.min(duration||1,draft??position)} disabled={!canControl||!duration}
-        onChange={e=>setDraft(Number(e.target.value))} onPointerUp={e=>{const value=Number(e.currentTarget.value);setDraft(null);if(canControl)void send({action:"seek",position_seconds:value});}}
+      {!live && <div className={styles.timeline}><input type="range" aria-label={isAudio?"Posição da música na Jam":"Posição do vídeo na Jam"} min="0" max={duration||1} step="0.1" value={Math.min(duration||1,draft??jumpPreview??position)} disabled={!canControl||!duration}
+        onChange={e=>{cancelJump();setDraft(Number(e.target.value));}} onPointerUp={e=>{const value=Number(e.currentTarget.value);setDraft(null);if(canControl)void send({action:"seek",position_seconds:value});}}
         onKeyUp={e=>{if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)){const value=Number(e.currentTarget.value);setDraft(null);if(canControl)void send({action:"seek",position_seconds:value});}}}/></div>}
       <div className={styles.extraControls}>{!live && <label>Velocidade<select value={room.value.playback_rate} disabled={!canControl} onChange={e=>void send({action:"rate",playback_rate:Number(e.target.value)})}>{[0.5,0.75,1,1.25,1.5,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select></label>}
-        <button className="btn" type="button" onClick={()=>{setError("");synchronize();}}>Sincronizar agora</button>
+        <button className="btn" type="button" onClick={()=>{
+          setError("");
+          const media=videoRef.current;
+          lastSeek.current={revision:-1,at:-Infinity};
+          if(media?.error){media.load();return;}
+          synchronize();
+        }}>Sincronizar agora</button>
         {index>0&&<button className="btn" disabled={!canControl} type="button" onClick={()=>void send({action:"select",file_id:room.value.playlist[index-1].id})}>{isAudio?"Música anterior":"Episódio anterior"}</button>}
         {index<room.value.playlist.length-1&&<button className="btn" disabled={!canControl} type="button" onClick={()=>void send({action:"select",file_id:room.value.playlist[index+1].id})}>{isAudio?"Próxima música":"Próximo episódio"}</button>}
       </div>

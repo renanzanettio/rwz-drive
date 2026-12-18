@@ -32,7 +32,7 @@ export function JamRoom({token}:{token:string}){
         let saved="";try{saved=sessionStorage.getItem(key)??"";}catch{}
         if(saved){
           try{const start=performance.now(),state=await jamApi.state(token,saved);if(!active)return;lag.current=(performance.now()-start)/2;accept(state);setSecret(saved);return;}
-          catch(err){if(err instanceof ApiError&&err.status===410)throw err;clearEntry();}
+          catch(err){if(!active)return;if(!(err instanceof ApiError)||![401,403,404].includes(err.status))throw err;clearEntry();}
         }
         const data=await jamApi.preview(token);if(active)setPreview(data);
       }catch(err){if(active)setTerminal(err instanceof Error?err.message:"Não foi possível abrir a Jam.");}
@@ -43,15 +43,25 @@ export function JamRoom({token}:{token:string}){
   useEffect(()=>{
     if(!secret||terminal)return;
     const abort=new AbortController();let active=true,retry:ReturnType<typeof setTimeout>|null=null;
-    function stop(message:string){if(!active)return;setTerminal(message);clearEntry();abort.abort();}
+    let polling=false,stream:AbortController|null=null,lastEvent=0;
+    function stop(message:string){
+      if(!active)return;
+      active=false;setTerminal(message);clearEntry();abort.abort();stream?.abort();
+    }
     async function ping(){
+      if(!active||polling)return;
+      polling=true;
       const start=performance.now();
-      try{const state=await jamApi.state(token,secret);if(active){lag.current=Math.min(1500,(performance.now()-start)/2);accept(state);}}
+      try{const state=await jamApi.state(token,secret,abort.signal);if(active){lag.current=Math.min(1500,(performance.now()-start)/2);accept(state);}}
       catch(err){if(active&&err instanceof ApiError&&[401,403,404,410].includes(err.status))stop(err.message);}
+      finally{polling=false;}
     }
     async function connect(){
+      if(!active)return;
+      const current=new AbortController();
+      stream=current;lastEvent=Date.now();
       try{
-        const response=await fetch(`/api/jam/${token}/events`,{headers:{Authorization:"Bearer "+secret},signal:abort.signal,cache:"no-store"});
+        const response=await fetch(`/api/jam/${token}/events`,{headers:{Authorization:"Bearer "+secret},signal:current.signal,cache:"no-store"});
         if(!response.ok){const body=await response.json().catch(()=>({}));if([401,403,404,410].includes(response.status)){stop(body.error??"A Jam foi encerrada.");return;}throw new Error("Reconectando…");}
         const reader=response.body!.getReader(),decoder=new TextDecoder();let buffer="";
         try{while(active){
@@ -64,19 +74,30 @@ export function JamRoom({token}:{token:string}){
             const data=event.split("\n").find(line=>line.startsWith("data: "))?.slice(6);
             if(!data)continue;
             const value=JSON.parse(data);
-            if(event.startsWith("event: closed")){stop(value.error??"A Jam foi encerrada.");return;}
+            if(event.startsWith("event: closed")){
+              if([401,403,404,410].includes(value.status)){stop(value.error??"A Jam foi encerrada.");return;}
+              throw new Error("Canal de eventos interrompido.");
+            }
+            lastEvent=Date.now();
             if(active)accept(value);
           }
         }}finally{void reader.cancel().catch(()=>{});}
       }catch{ /* O estado também é consultado por HTTP durante a reconexão. */ }
-      if(active&&!abort.signal.aborted)retry=setTimeout(()=>void connect(),2500);
+      finally{current.abort();stream=null;}
+      if(active)retry=setTimeout(()=>void connect(),1500+Math.random()*1000);
     }
     void ping();void connect();
     const heartbeat=setInterval(()=>void ping(),5000);
-    const freshness=setInterval(()=>{const grace=latest.current?.value.media_kind==="audio"&&document.hidden?120000:12000;if(Date.now()-lastMessage.current>grace)setOnline(false);},1000);
+    const freshness=setInterval(()=>{
+      const backgroundAudio=latest.current?.value.media_kind==="audio"&&document.hidden;
+      const now=Date.now();
+      // Uma conexão aberta pode ficar muda mesmo com /state funcionando.
+      if(stream&&now-lastEvent>(backgroundAudio?120000:10000))stream.abort();
+      if(now-lastMessage.current>(backgroundAudio?120000:12000))setOnline(false);
+    },1000);
     const visible=()=>{if(!document.hidden)void ping();};
     document.addEventListener("visibilitychange",visible);window.addEventListener("online",visible);
-    return()=>{active=false;abort.abort();if(retry)clearTimeout(retry);clearInterval(heartbeat);clearInterval(freshness);document.removeEventListener("visibilitychange",visible);window.removeEventListener("online",visible);};
+    return()=>{active=false;abort.abort();stream?.abort();if(retry)clearTimeout(retry);clearInterval(heartbeat);clearInterval(freshness);document.removeEventListener("visibilitychange",visible);window.removeEventListener("online",visible);};
   },[secret,token,terminal]);
   // Refresh at the program boundary even when the next heartbeat is still seconds away.
   useEffect(() => {
